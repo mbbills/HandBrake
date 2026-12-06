@@ -1077,7 +1077,7 @@ static int check_atoms(hb_list_t *atoms, int ordered, int top, const char **why)
     return 0;
 }
 
-int hb_edition_job_check(const hb_job_t *job)
+const char * hb_edition_job_reason(const hb_job_t *job)
 {
     const char *why = NULL;
     const hb_title_t *title = job->title;
@@ -1085,7 +1085,7 @@ int hb_edition_job_check(const hb_job_t *job)
 
     if (!job->preserve_editions)
     {
-        return 0;
+        return NULL;
     }
     if (!hb_edition_list_has_ordered(editions))
     {
@@ -1123,6 +1123,12 @@ int hb_edition_job_check(const hb_job_t *job)
             check_atoms(edition->list_atom, edition->ordered, 1, &why);
         }
     }
+    return why;
+}
+
+int hb_edition_job_check(const hb_job_t *job)
+{
+    const char *why = hb_edition_job_reason(job);
     if (why == NULL)
     {
         return 0;

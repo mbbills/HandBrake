@@ -36,6 +36,7 @@
         "AudioTrackSelectionBehavior": "first",
         "AudioTrackNamePassthru": true,
         "ChapterMarkers": true,
+        "PreserveEditions": false,
         "ChildrenArray": [
         ],
         "Default": false,

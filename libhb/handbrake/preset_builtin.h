@@ -12457,6 +12457,7 @@ const char hb_builtin_presets_json[] =
 "            \"PictureTopCrop\": 0,\n"
 "            \"PictureUseMaximumSize\": true,\n"
 "            \"PictureWidth\": 0,\n"
+"            \"PreserveEditions\": false,\n"
 "            \"PresetDescription\": \"\",\n"
 "            \"PresetDisabled\": false,\n"
 "            \"PresetName\": \"Name Missing\",\n"

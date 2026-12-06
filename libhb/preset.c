@@ -2580,9 +2580,16 @@ int hb_preset_apply_title(hb_handle_t *h, int title_index,
     if (hb_list_count(title->list_chapter) <= 1)
         chapters = 0;
 
+    // Keep ordered Matroska editions when the source has them. A preset
+    // can't know the source, so it means "when present"; an explicit
+    // request for a source without them is refused by libhb instead.
+    int editions = hb_value_get_bool(hb_dict_get(preset, "PreserveEditions")) &&
+                   hb_edition_list_has_ordered(title->list_edition);
+
     // Set "Destination" settings in job
     hb_dict_t *dest_dict = hb_dict_get(job_dict, "Destination");
     hb_dict_set(dest_dict, "ChapterMarkers", hb_value_bool(chapters));
+    hb_dict_set(dest_dict, "PreserveEditions", hb_value_bool(editions));
 
     // Audio settings
     if (hb_preset_job_add_audio(h, title_index, preset, job_dict) != 0)

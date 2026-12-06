@@ -1290,6 +1290,9 @@ struct hb_edition_tag_s
 void hb_edition_list_close(hb_list_t **list);
 int  hb_edition_list_has_ordered(const hb_list_t *list);
 void hb_edition_tag_list_close(hb_list_t **list);
+/* NULL if job->preserve_editions is off or can be honoured, else why not
+ * (a static English string). Front ends can show it before queueing. */
+const char * hb_edition_job_reason(const hb_job_t *job);
 
 /*
  * A subtitle track.
