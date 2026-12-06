@@ -691,3 +691,92 @@ void hb_edition_list_log(const hb_list_t *list)
                hb_list_count(edition->list_atom));
     }
 }
+
+/* ---------------------------------------------------------------------- */
+/* Validation for job->preserve_editions                                    */
+/* ---------------------------------------------------------------------- */
+
+static int check_atoms(hb_list_t *atoms, int ordered, int top, const char **why)
+{
+    for (int ii = 0; ii < hb_list_count(atoms); ii++)
+    {
+        hb_chapter_atom_t *atom = hb_list_item(atoms, ii);
+        if (atom->flags & HB_CHAPTER_ATOM_EXTERNAL_SEGMENT)
+        {
+            *why = "a chapter refers to another segment (linked files)";
+            return -1;
+        }
+        if (atom->flags & HB_CHAPTER_ATOM_COMMANDS)
+        {
+            *why = "a chapter carries chapter commands (menus)";
+            return -1;
+        }
+        if (ordered && top && (atom->end < 0 || atom->end <= atom->start))
+        {
+            *why = "an ordered chapter has no valid end time";
+            return -1;
+        }
+        if (check_atoms(atom->list_atom, ordered, 0, why) < 0)
+        {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+int hb_edition_job_check(const hb_job_t *job)
+{
+    const char *why = NULL;
+    const hb_title_t *title = job->title;
+    hb_list_t *editions = title != NULL ? title->list_edition : NULL;
+
+    if (!job->preserve_editions)
+    {
+        return 0;
+    }
+    if (!hb_edition_list_has_ordered(editions))
+    {
+        why = "the source has no ordered Matroska edition";
+    }
+    else if (!(job->mux & HB_MUX_MASK_MKV))
+    {
+        why = "ordered editions can only be written to MKV";
+    }
+    else if (job->chapter_start != 1 ||
+             job->chapter_end != hb_list_count(title->list_chapter) ||
+             job->pts_to_start || job->pts_to_stop ||
+             job->frame_to_start || job->frame_to_stop ||
+             job->start_at_preview)
+    {
+        why = "only complete titles can be encoded (no chapter, time, "
+              "frame or preview range)";
+    }
+    else if (!(job->vcodec & (HB_VCODEC_X264_MASK | HB_VCODEC_X265_MASK |
+                              HB_VCODEC_SVT_AV1_MASK)))
+    {
+        why = "the video encoder is not qualified to force keyframes at "
+              "edition boundaries (x264, x265 and SVT-AV1 are)";
+    }
+    else if ((job->vcodec & HB_VCODEC_SVT_AV1_MASK) &&
+             job->vquality <= HB_INVALID_VIDEO_QUALITY)
+    {
+        why = "SVT-AV1 forces keyframes only in constant quality mode";
+    }
+    else
+    {
+        for (int ii = 0; ii < hb_list_count(editions) && why == NULL; ii++)
+        {
+            hb_edition_t *edition = hb_list_item(editions, ii);
+            check_atoms(edition->list_atom, edition->ordered, 1, &why);
+        }
+    }
+    if (why == NULL)
+    {
+        // Validation passed, but the boundary keyframes, timestamp map and
+        // edition writer are not implemented yet. Refuse rather than write
+        // a file that silently lacks the editions that were asked for.
+        why = "writing ordered editions is not implemented yet";
+    }
+    hb_error("Preserve editions: cannot preserve the source editions: %s", why);
+    return -1;
+}

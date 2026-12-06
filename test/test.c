@@ -69,6 +69,7 @@ static int     json                = 0;
 static int     no_stdin            = 0;
 static int     inline_parameter_sets = -1;
 static int     align_av_start      = -1;
+static int     preserve_editions   = 0;
 static int     dvdnav              = 1;
 static char *  input               = NULL;
 static char *  output              = NULL;
@@ -1820,6 +1821,10 @@ static void ShowHelp(void)
 "                           default: auto-detected from destination file name)\n"
 "   -m, --markers           Add chapter markers\n"
 "       --no-markers        Disable preset chapter markers\n"
+"       --preserve-editions Keep the source's ordered Matroska editions\n"
+"                           (MKV output, complete title). The job fails\n"
+"                           instead of dropping them when they cannot be\n"
+"                           preserved.\n"
 "   -O, --optimize          Optimize MP4 files for HTTP streaming (fast start,\n"
 "                           s.s. rewrite file to place MOOV atom at beginning)\n"
 "       --no-optimize       Disable preset 'optimize'\n"
@@ -2859,6 +2864,7 @@ static int ParseOptions( int argc, char ** argv )
             { "no-inline-parameter-sets", no_argument, &inline_parameter_sets, 0 },
             { "align-av",    no_argument,       &align_av_start, 1 },
             { "no-align-av", no_argument,       &align_av_start, 0 },
+            { "preserve-editions", no_argument, &preserve_editions, 1 },
             { "keep-metadata", no_argument,     &metadata_passthru, 1 },
             { "no-metadata",   no_argument,     &metadata_passthru, 0 },
             { "audio-lang-list", required_argument, NULL, AUDIO_LANG_LIST },
@@ -5825,6 +5831,11 @@ PrepareJob(hb_handle_t *h, hb_title_t *title, hb_dict_t *preset_dict)
     }
 
     hb_dict_set(dest_dict, "File", hb_value_string(output));
+
+    if (preserve_editions)
+    {
+        hb_dict_set(dest_dict, "PreserveEditions", hb_value_bool(1));
+    }
 
     // Now that the job is initialized, we need to find out
     // what muxer is being used.

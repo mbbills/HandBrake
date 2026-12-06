@@ -685,6 +685,8 @@ struct hb_job_s
 
     /* Include chapter marker track in mp4? */
     int             chapter_markers;
+    int             preserve_editions;  // keep the source's ordered
+                                        // Matroska editions (MKV output)
 
     // Video filters
     int             grayscale;      // Black and white encoding

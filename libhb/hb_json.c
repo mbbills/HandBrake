@@ -772,6 +772,10 @@ hb_dict_t* hb_job_to_dict( const hb_job_t * job )
         return NULL;
     }
     hb_dict_t *dest_dict = hb_dict_get(dict, "Destination");
+    if (job->preserve_editions)
+    {
+        hb_dict_set(dest_dict, "PreserveEditions", hb_value_bool(1));
+    }
     if (job->file != NULL)
     {
         hb_dict_set(dest_dict, "File", hb_value_string(job->file));
@@ -1450,6 +1454,14 @@ hb_job_t* hb_dict_to_job( hb_handle_t * h, hb_dict_t *dict )
     {
         hb_error("hb_dict_to_job: failed to parse dict: %s", error.text);
         goto fail;
+    }
+    {
+        hb_value_t *preserve = hb_dict_get(hb_dict_get(dict, "Destination"),
+                                           "PreserveEditions");
+        if (preserve != NULL)
+        {
+            job->preserve_editions = hb_value_get_bool(preserve);
+        }
     }
     if (meta_dict != NULL)
     {

@@ -9,6 +9,7 @@
 
 #include <time.h>
 #include "handbrake/handbrake.h"
+#include "handbrake/mkvchapters.h"
 #include "libavformat/avformat.h"
 #include "handbrake/decomb.h"
 #include "handbrake/hbavfilter.h"
@@ -1811,6 +1812,15 @@ static void do_job(hb_job_t *job)
         #if HB_PROJECT_FEATURE_QSV
         hb_qsv_setup_job(job);
         #endif
+    }
+
+    // Refuse up front rather than produce a file that silently lacks the
+    // source editions the user asked to keep.
+    if (hb_edition_job_check(job) < 0)
+    {
+        *job->done_error = HB_ERROR_WRONG_INPUT;
+        *job->die = 1;
+        goto cleanup;
     }
 
     // This must be performed before initializing filters because

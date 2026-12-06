@@ -24,4 +24,8 @@ int  hb_mkv_read_editions(const char *path, hb_list_t *list);
 
 void hb_edition_list_log(const hb_list_t *list);
 
+/* Returns 0 if job->preserve_editions is off or can be honoured, otherwise
+ * logs the reason and returns -1. */
+int  hb_edition_job_check(const hb_job_t *job);
+
 #endif // HANDBRAKE_MKVCHAPTERS_H
