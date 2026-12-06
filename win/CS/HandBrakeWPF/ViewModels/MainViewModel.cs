@@ -569,6 +569,7 @@ namespace HandBrakeWPF.ViewModels
             set
             {
                 this.CurrentTask.StartPoint = value;
+                this.RefreshEditionsStatus();
                 this.NotifyOfPropertyChange(() => this.SelectedStartPoint);
                 this.Duration = this.DurationCalculation();
 
@@ -588,6 +589,7 @@ namespace HandBrakeWPF.ViewModels
             set
             {
                 this.CurrentTask.EndPoint = value;
+                this.RefreshEditionsStatus();
                 this.NotifyOfPropertyChange(() => this.SelectedEndPoint);
                 this.Duration = this.DurationCalculation();
 
@@ -606,6 +608,7 @@ namespace HandBrakeWPF.ViewModels
             set
             {
                 this.CurrentTask.PointToPointMode = value;
+                this.RefreshEditionsStatus();
                 this.NotifyOfPropertyChange(() => SelectedPointToPoint);
                 this.NotifyOfPropertyChange(() => ShowTextEntryForPointToPointMode);
 
@@ -2147,6 +2150,10 @@ namespace HandBrakeWPF.ViewModels
 
         private void TabStatusChanged(object sender, TabStatusEventArgs e)
         {
+            // Encoder, rate control and container changes can make the source's
+            // editions keepable or not; the Chapters tab must show the current reason.
+            this.RefreshEditionsStatus();
+
             if (this.isSettingPreset)
             {
                 return; // Don't process this when we are setting up.
@@ -2584,6 +2591,15 @@ namespace HandBrakeWPF.ViewModels
                     this.NotifyOfPropertyChange(() => IsMenuStylePresetDisplayed);
                     break;
             }
+        }
+
+        /// <summary>
+        /// Re-evaluates the Chapters tab's "Keep ordered editions" status after a change
+        /// to the range, encoder, rate control or container. Add to Queue checks again regardless.
+        /// </summary>
+        private void RefreshEditionsStatus()
+        {
+            this.ChaptersViewModel?.RefreshEditions();
         }
 
         private void SummaryViewModel_OutputFormatChanged(object sender, OutputFormatChangedEventArgs e)
