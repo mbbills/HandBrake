@@ -80,6 +80,7 @@ typedef struct
     int                    scr_sequence;
     int                    new_chap;
     int                    discard;
+    int                    edition_join;
 } packet_info_t;
 
 typedef struct reordered_data_s reordered_data_t;
@@ -671,6 +672,7 @@ static int decavcodecaWork( hb_work_object_t * w, hb_buffer_t ** buf_in,
         pv->packet_info.new_chap     = in->s.new_chap;
         pv->packet_info.frametype    = in->s.frametype;
         pv->packet_info.discard      = !!(in->s.flags & HB_FLAG_DISCARD);
+        pv->packet_info.edition_join = !!(in->s.flags & HB_FLAG_EDITION_JOIN);
     }
     for (pos = 0; pos < in->size; pos += len)
     {
@@ -705,6 +707,8 @@ static int decavcodecaWork( hb_work_object_t * w, hb_buffer_t ** buf_in,
             // with the input buffer, so set it's chapter and scr info.
             pv->packet_info.scr_sequence = in->s.scr_sequence;
             pv->packet_info.discard      = !!(in->s.flags & HB_FLAG_DISCARD);
+            // Only the first frame of a packet can start a range
+            pv->packet_info.edition_join = 0;
             pv->unfinished               = 0;
         }
         if (len > 0 && pout_len <= 0)
@@ -2381,6 +2385,11 @@ static void decodeAudio(hb_work_private_t *pv, packet_info_t * packet_info)
             if (packet_info != NULL)
             {
                 out->s.scr_sequence = packet_info->scr_sequence;
+                if (packet_info->edition_join &&
+                    (pv->audio->config.out.codec & HB_ACODEC_PASS_FLAG))
+                {
+                    out->s.flags |= HB_FLAG_EDITION_JOIN;
+                }
             }
             out->s.start        = pts;
             out->s.duration     = duration;

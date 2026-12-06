@@ -105,6 +105,9 @@ struct hb_buffer_settings_s
 #define HB_FLAG_FRAMETYPE_KEY       0x1000
 #define HB_FLAG_FRAMETYPE_REF       0x2000
 #define HB_FLAG_DISCARD             0x4000
+// Audio packet that starts within one frame of an ordered edition boundary
+// (preserve editions only). Sync may keep its source timestamp there.
+#define HB_FLAG_EDITION_JOIN        0x8000
     uint16_t      flags;
 
 #define HB_COMB_NONE  0

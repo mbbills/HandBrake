@@ -1004,6 +1004,17 @@ static void removeAudioJitter(sync_stream_t * stream, int stop)
     }
 }
 
+// Preserve editions, passthrough audio: frames flagged by the reader as
+// starting within one frame of an ordered edition boundary. Their source
+// timestamps are authoritative, so dejitter must not smooth across them
+// and fixAudioOverlap may keep them in place instead of dropping them.
+static int isEditionJoin( sync_stream_t * stream, hb_buffer_t * buf )
+{
+    return stream->common->job->preserve_editions &&
+           (stream->audio.audio->config.out.codec & HB_ACODEC_PASS_FLAG) &&
+           (buf->s.flags & HB_FLAG_EDITION_JOIN);
+}
+
 // Look for a sequence of packets whose duration as measure by packet
 // durations closely matches the duration as measured by timestamp
 // differences.  When close matches are found, smooth the timestamps.
@@ -1018,6 +1029,15 @@ static void dejitterAudio( sync_stream_t * stream )
     hb_buffer_t * buf, * buf0, * buf1;
 
     count = hb_list_count(stream->in_queue);
+    // Never smooth timestamps across an edition range start
+    for (ii = 1; ii < count; ii++)
+    {
+        if (isEditionJoin(stream, hb_list_item(stream->in_queue, ii)))
+        {
+            count = ii;
+            break;
+        }
+    }
     if (count < 4)
     {
         return;
@@ -1026,6 +1046,11 @@ static void dejitterAudio( sync_stream_t * stream )
     // Look for start of jitter sequence
     jitter_stop = 0;
     buf0 = hb_list_item(stream->in_queue, 0);
+    if (isEditionJoin(stream, buf0) && stream->next_pts - buf0->s.start > 0)
+    {
+        // An overlapping range start is handled by fixAudioOverlap
+        return;
+    }
     buf1 = hb_list_item(stream->in_queue, 1);
     if (ABS(buf0->s.duration - (buf1->s.start - stream->next_pts)) < 1.1)
     {
@@ -1132,6 +1157,24 @@ static void fixAudioOverlap( sync_stream_t * stream )
     while ((buf = hb_list_item(stream->in_queue, 0)) != NULL)
     {
         overlap = stream->next_pts - buf->s.start;
+        if (overlap > 0 && isEditionJoin(stream, buf))
+        {
+            if (buf->s.start > stream->last_pts)
+            {
+                // The source stores whole frames on both sides of an edition
+                // boundary, so they overlap by design. Keep this frame at
+                // its source time: it still starts after the previous frame,
+                // so timestamps stay monotonic and nothing drifts.
+                hb_log("sync: audio 0x%x kept %.1f ms overlap at edition "
+                       "boundary, PTS %"PRId64,
+                       stream->audio.audio->id, overlap / 90., buf->s.start);
+                stream->next_pts = buf->s.start;
+                break;
+            }
+            hb_log("sync: audio 0x%x edition boundary overlap %.1f ms does "
+                   "not start after the previous frame, PTS %"PRId64,
+                   stream->audio.audio->id, overlap / 90., buf->s.start);
+        }
         if (overlap > 90 * 20)
         {
             if (stream->drop == 0)

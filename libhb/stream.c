@@ -6764,6 +6764,32 @@ hb_buffer_t * hb_ffmpeg_read( hb_stream_t *stream )
             hb_deep_log(2, "ffmpeg_read edition boundary %d at %"PRId64,
                         stream->edition_next, buf->s.start);
         }
+        else if (buf->s.type == AUDIO_BUF && buf->s.start != AV_NOPTS_VALUE)
+        {
+            // A range stored as whole audio frames starts with the frame
+            // that contains the boundary, so it begins up to one frame
+            // before it. Mark such frames so sync can keep the source
+            // timing of a passthrough frame that overlaps its predecessor.
+            int64_t duration = 0;
+            if (stream->ffmpeg_pkt->duration > 0)
+            {
+                duration = av_to_hb_pts(stream->ffmpeg_pkt->duration, tsconv, 0);
+            }
+            for (int ii = 0; ii < stream->edition_count; ii++)
+            {
+                int64_t b = stream->edition_hb[ii];
+                // 90 ticks absorb Matroska's 1 ms timestamp rounding
+                if (buf->s.start > b - duration - 90 && buf->s.start <= b + 90)
+                {
+                    buf->s.flags |= HB_FLAG_EDITION_JOIN;
+                    break;
+                }
+                if (b > buf->s.start + 90)
+                {
+                    break;
+                }
+            }
+        }
     }
     else if ( stream->ffmpeg_pkt->stream_index == stream->ffmpeg_video_id &&
          buf->s.start >= stream->chapter_end )
