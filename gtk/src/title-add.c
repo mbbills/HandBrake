@@ -220,6 +220,26 @@ ghb_add_title_to_queue (signal_user_data_t *ud, GhbValue *settings, gint batch)
 
     ghb_finalize_job(settings);
 
+    // Keeping ordered editions was asked for: refuse here, with libhb's
+    // reason, rather than when the job starts. Editions are never flattened.
+    if (ghb_dict_get_bool(ghb_get_job_dest_settings(settings), "PreserveEditions"))
+    {
+        hb_job_t *job = hb_dict_to_job(ghb_scan_handle(),
+                                       ghb_get_job_settings(settings));
+        const char *why = job != NULL ? hb_edition_job_reason(job) : NULL;
+        if (why != NULL)
+        {
+            ghb_alert_dialog_show(GTK_MESSAGE_ERROR,
+                                  _("Can't Keep the Source's Editions"),
+                                  "%s", why);
+        }
+        hb_job_close(&job);
+        if (why != NULL)
+        {
+            return FALSE;
+        }
+    }
+
     GhbValue *titleDict  = ghb_get_title_settings(settings);
     GhbValue *jobDict    = ghb_get_job_settings(settings);
     GhbValue *destDict   = ghb_get_job_dest_settings(settings);

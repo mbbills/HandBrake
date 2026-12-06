@@ -4183,6 +4183,17 @@ Overrides all other settings.</property>
                               </object>
                             </child>
                             <child>
+                              <object class="GtkCheckButton" id="PreserveEditions">
+                                <property name="label" translatable="yes">Keep Ordered Editions</property>
+                                <property name="focusable">1</property>
+                                <property name="tooltip-text" translatable="yes">Keep the source's ordered Matroska editions (for example a theatrical and an extended cut that share footage) as selectable editions in the output, instead of one chapter list.
+
+MKV output only. The whole title is encoded and HandBrake places a keyframe at every edition boundary. If the editions can't be kept, the job is refused rather than flattened.</property>
+                                <property name="halign">start</property>
+                                <signal name="toggled" handler="preserve_editions_changed_cb" swapped="no"/>
+                              </object>
+                            </child>
+                            <child>
                               <object class="GtkButton" id="chapters_import">
                                 <property name="label" translatable="yes">Import Chapters</property>
                                 <property name="focusable">1</property>

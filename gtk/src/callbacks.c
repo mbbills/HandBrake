@@ -1342,6 +1342,39 @@ set_widget_ranges (signal_user_data_t *ud, GhbValue *settings)
                         step, page, digits, inverted);
 }
 
+/* "Keep ordered editions": only meaningful for MKV output of a title with
+ * ordered Matroska editions. The setting is kept as chosen (it is a preset
+ * key); the job asks for it only when the title has ordered editions. The
+ * box stays sensitive while checked so it can always be turned off. */
+static void
+update_preserve_editions(signal_user_data_t *ud)
+{
+    int title_id = ghb_dict_get_int(ud->settings, "title");
+    const hb_title_t *title = ghb_lookup_title(title_id, NULL);
+    gboolean has = title != NULL && hb_edition_list_has_ordered(title->list_edition);
+    const char *mux_id = ghb_dict_get_string(ud->settings, "FileFormat");
+    const hb_container_t *mux = ghb_lookup_container_by_name(mux_id);
+    gboolean mkv = mux != NULL && (mux->format & HB_MUX_MASK_MKV);
+    gboolean want = ghb_dict_get_bool(ud->settings, "PreserveEditions");
+
+    GtkWidget *widget = ghb_builder_widget("PreserveEditions");
+    gtk_widget_set_sensitive(widget, want || (has && mkv));
+
+    GhbValue *dest = ghb_get_job_dest_settings(ud->settings);
+    ghb_dict_set_bool(dest, "PreserveEditions", want && has);
+}
+
+G_MODULE_EXPORT void
+preserve_editions_changed_cb (GtkWidget *widget, gpointer data)
+{
+    signal_user_data_t *ud = ghb_ud();
+
+    ghb_widget_to_setting(ud->settings, widget);
+    ghb_clear_presets_selection(ud);
+    update_preserve_editions(ud);
+    ghb_update_summary_info(ud);
+}
+
 static void
 check_chapter_markers(signal_user_data_t *ud)
 {
@@ -1405,6 +1438,7 @@ ghb_load_post_settings(signal_user_data_t * ud)
     set_widget_ranges(ud, ud->settings);
     ghb_show_container_options(ud);
     check_chapter_markers(ud);
+    update_preserve_editions(ud);
 
     ghb_clear_audio_selection();
     ghb_clear_subtitle_selection();
@@ -2171,6 +2205,7 @@ container_changed_cb(GtkWidget *widget, gpointer data)
     }
 
     ghb_show_container_options(ud);
+    update_preserve_editions(ud);
     update_acodec(ud);
     ghb_update_destination_extension(ud);
     ghb_clear_presets_selection(ud);
@@ -2520,6 +2555,10 @@ ghb_update_summary_info(signal_user_data_t *ud)
     if (ghb_dict_get_bool(ud->settings, "ChapterMarkers"))
     {
         g_string_append_printf(str, "\n%s", _("Chapter Markers"));
+    }
+    if (ghb_dict_get_bool(ghb_get_job_dest_settings(ud->settings), "PreserveEditions"))
+    {
+        g_string_append_printf(str, "\n%s", _("Ordered Editions"));
     }
 
     text = g_string_free(str, FALSE);
