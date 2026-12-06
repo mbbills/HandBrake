@@ -1240,8 +1240,8 @@ struct hb_chapter_s
  */
 struct hb_edition_name_s
 {
-    char *language;     // ChapLanguageBCP47 / EditionLanguageIETF, or
-                        // ChapLanguage (ISO 639-2), or NULL if unset
+    char *language;         // ChapLanguage (ISO 639-2), NULL if unset
+    char *language_ietf;    // ChapLanguageBCP47 / EditionLanguageIETF
     char *name;
 };
 

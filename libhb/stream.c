@@ -182,6 +182,14 @@ struct hb_stream_s
     int      chapter;           /* Chapter that we are currently in */
     int64_t  chapter_end;       /* HB time that the current chapter ends */
 
+    /* Ordered edition boundaries in HB time (preserve editions). When set,
+     * they replace the chapter list as the source of new_chap marks:
+     * crossing boundary i marks the video packet with new_chap = i + 2. */
+    int64_t *edition_hb;
+    int      edition_count;
+    int      edition_next;
+    int64_t  edition_tolerance;
+
 
     struct
     {
@@ -685,6 +693,8 @@ static void hb_stream_delete_dynamic( hb_stream_t *d )
 
 static void hb_stream_delete( hb_stream_t *d )
 {
+    free(d->edition_hb);
+    d->edition_hb = NULL;
     hb_stream_delete_dynamic( d );
     free( d->ts.list );
     free( d->pes.list );
@@ -1833,6 +1843,44 @@ int hb_stream_seek_chapter( hb_stream_t * stream, int chapter_num )
 int hb_stream_chapter( hb_stream_t * src_stream )
 {
     return( src_stream->chapter );
+}
+
+/***********************************************************************
+ * hb_stream_set_edition_boundaries
+ ***********************************************************************
+ *
+ * Mark video packets at the given source times (Matroska ns) instead of
+ * at chapter boundaries, so encoders force a keyframe at every point an
+ * ordered edition can jump to. Only for streams read through libavformat.
+ **********************************************************************/
+int hb_stream_set_edition_boundaries(hb_stream_t *stream, const int64_t *ns,
+                                     int count)
+{
+    if (stream == NULL || stream->hb_stream_type != ffmpeg || count <= 0)
+    {
+        return -1;
+    }
+    int64_t *hb = malloc(count * sizeof(*hb));
+    if (hb == NULL)
+    {
+        return -1;
+    }
+    int64_t offset = 90000LL * ffmpeg_initial_timestamp(stream) / AV_TIME_BASE;
+    for (int ii = 0; ii < count; ii++)
+    {
+        // ns -> 90 kHz, rounded to nearest
+        hb[ii] = (ns[ii] * 9 + 50000) / 100000 - offset;
+    }
+    free(stream->edition_hb);
+    stream->edition_hb    = hb;
+    stream->edition_count = count;
+    stream->edition_next  = 0;
+    // Container timestamps are rounded (1 ms in Matroska by default), so
+    // accept a frame starting up to half a frame before the boundary.
+    hb_title_t *title = stream->title;
+    stream->edition_tolerance = (title != NULL && title->vrate.num > 0) ?
+        45000LL * title->vrate.den / title->vrate.num : 90;
+    return 0;
 }
 
 /***********************************************************************
@@ -6694,7 +6742,29 @@ hb_buffer_t * hb_ffmpeg_read( hb_stream_t *stream )
      * (roughly 3 million years at our 90KHz clock rate) so the test
      * below handles both the chapters & no chapters case.
      */
-    if ( stream->ffmpeg_pkt->stream_index == stream->ffmpeg_video_id &&
+    if (stream->edition_hb != NULL)
+    {
+        buf->s.new_chap = 0;
+        if (stream->ffmpeg_pkt->stream_index == stream->ffmpeg_video_id &&
+            buf->s.start != AV_NOPTS_VALUE &&
+            stream->edition_next < stream->edition_count &&
+            buf->s.start >= stream->edition_hb[stream->edition_next] -
+                            stream->edition_tolerance)
+        {
+            // Several boundaries crossed by one packet are reported as the
+            // last one; the muxer detects the gap and fails the job.
+            while (stream->edition_next < stream->edition_count &&
+                   buf->s.start >= stream->edition_hb[stream->edition_next] -
+                                   stream->edition_tolerance)
+            {
+                stream->edition_next++;
+            }
+            buf->s.new_chap = stream->edition_next + 1;
+            hb_deep_log(2, "ffmpeg_read edition boundary %d at %"PRId64,
+                        stream->edition_next, buf->s.start);
+        }
+    }
+    else if ( stream->ffmpeg_pkt->stream_index == stream->ffmpeg_video_id &&
          buf->s.start >= stream->chapter_end )
     {
         hb_chapter_t *chapter = hb_list_item( stream->title->list_chapter,

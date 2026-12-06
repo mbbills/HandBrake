@@ -9,6 +9,7 @@
 
 #include "libavutil/avutil.h"
 #include "handbrake/handbrake.h"
+#include "handbrake/mkvchapters.h"
 
 static int  reader_init( hb_work_object_t * w, hb_job_t * job );
 static void reader_close( hb_work_object_t * w );
@@ -159,6 +160,18 @@ static int hb_reader_open( hb_work_private_t * r )
     {
         if (!(r->stream = hb_stream_open(r->h, r->title->path, r->title, 0)))
             return 1;
+        if (r->job->preserve_editions)
+        {
+            int count;
+            int64_t *bounds = hb_edition_boundaries(r->title->list_edition, &count);
+            int ret = hb_stream_set_edition_boundaries(r->stream, bounds, count);
+            free(bounds);
+            if (ret < 0)
+            {
+                hb_error("reader: cannot mark ordered edition boundaries");
+                return 1;
+            }
+        }
         if (r->job->start_at_preview)
         {
             // First try seeking to PTS title duration / (seek_points + 1)

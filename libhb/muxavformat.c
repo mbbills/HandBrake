@@ -14,6 +14,7 @@
 #include "libavutil/avstring.h"
 
 #include "handbrake/handbrake.h"
+#include "handbrake/mkvchapters.h"
 #include "handbrake/lang.h"
 #include "handbrake/hbffmpeg.h"
 
@@ -52,6 +53,16 @@ struct hb_mux_object_s
 
     int                 ntracks;
     hb_mux_data_t    ** tracks;
+
+    // Preserve editions: output time of each ordered edition boundary
+    int                 edition_count;
+    int64_t           * edition_src;      // source boundary, ns
+    int64_t           * edition_out;      // output pts (video time_base)
+    int               * edition_key;      // output packet is a keyframe
+    int64_t             edition_first_pts;
+    int64_t             edition_video_end;  // max pts + duration
+    int                 edition_first_idx;
+    int                 edition_error;
 };
 
 enum
@@ -1344,9 +1355,38 @@ static int avformatInit( hb_mux_object_t * m )
         }
     }
 
+    if (job->preserve_editions)
+    {
+        m->edition_src = hb_edition_boundaries(job->title->list_edition,
+                                               &m->edition_count);
+        m->edition_out = calloc(m->edition_count > 0 ? m->edition_count : 1,
+                                sizeof(*m->edition_out));
+        m->edition_key = calloc(m->edition_count > 0 ? m->edition_count : 1,
+                                sizeof(*m->edition_key));
+        if (m->edition_src == NULL || m->edition_out == NULL ||
+            m->edition_key == NULL || !(job->mux & HB_MUX_MASK_MKV))
+        {
+            hb_error("avformatInit: cannot set up ordered edition writing");
+            goto error;
+        }
+        for (int ii = 0; ii < m->edition_count; ii++)
+        {
+            m->edition_out[ii] = AV_NOPTS_VALUE;
+        }
+        m->edition_first_pts = AV_NOPTS_VALUE;
+        m->edition_first_idx = -1;
+        m->edition_video_end = INT64_MIN;
+    }
+
     return 0;
 
 error:
+    free(m->edition_src);
+    free(m->edition_out);
+    free(m->edition_key);
+    m->edition_src = NULL;
+    m->edition_out = NULL;
+    m->edition_key = NULL;
     if (m->tracks)
     {
         for (ii = 0; ii < m->ntracks; ii++)
@@ -1402,6 +1442,151 @@ static int add_chapter(hb_mux_object_t *m, int64_t start, int64_t end, char * ti
     av_dict_set(&chap->metadata, "title", title, 0);
 
     return 0;
+}
+
+static void record_edition_boundary(hb_mux_object_t *m, int new_chap,
+                                    int64_t pts, int64_t duration, int key)
+{
+    // Packets arrive in decode order; with reordering the last one muxed is
+    // not the last one shown, so track the presentation end separately.
+    if (pts + duration > m->edition_video_end)
+    {
+        m->edition_video_end = pts + duration;
+    }
+    if (m->edition_first_pts == AV_NOPTS_VALUE)
+    {
+        m->edition_first_pts = pts;
+        if (new_chap >= 2)
+        {
+            m->edition_first_idx = new_chap - 2;
+        }
+    }
+    if (new_chap < 2)
+    {
+        return;
+    }
+    int idx = new_chap - 2;
+    if (idx >= m->edition_count || m->edition_out[idx] != AV_NOPTS_VALUE)
+    {
+        m->edition_error = 1;
+        return;
+    }
+    m->edition_out[idx] = pts;
+    m->edition_key[idx] = key;
+}
+
+/* Turns the recorded boundary times into the edition map and hands the
+ * serialized editions to the Matroska muxer. Every check failure fails the
+ * job: an output whose editions would be wrong is never reported as done. */
+static int write_editions(hb_mux_object_t *m, hb_mux_data_t *video)
+{
+    hb_job_t *job = m->job;
+    AVRational tb = video->st->time_base, ns = {1, 1000000000};
+    int n = m->edition_count;
+    int64_t *out = calloc(n, sizeof(*out));
+    int64_t frame = av_rescale_q((int64_t)job->vrate.den * 90000 / job->vrate.num,
+                                 (AVRational){1, 90000}, ns);
+    int64_t end = av_rescale_q(m->edition_video_end, tb, ns);
+    int ret = -1, last = -1;
+    const char *why = NULL;
+
+    if (out == NULL)
+    {
+        goto done;
+    }
+    if (m->edition_error)
+    {
+        why = "two edition boundaries fell on the same output frame";
+        goto done;
+    }
+    for (int ii = 0; ii < n; ii++)
+    {
+        if (m->edition_out[ii] != AV_NOPTS_VALUE)
+        {
+            if (!m->edition_key[ii])
+            {
+                why = "an edition boundary is not a keyframe in the output";
+                goto done;
+            }
+            out[ii] = av_rescale_q(m->edition_out[ii], tb, ns);
+            last = ii;
+        }
+        else if (m->edition_first_idx >= 0 && ii < m->edition_first_idx)
+        {
+            // at or before the first frame
+            out[ii] = av_rescale_q(m->edition_first_pts, tb, ns);
+        }
+        else if (last >= 0 && ii > last)
+        {
+            out[ii] = -1;   // after the last frame, resolved below
+        }
+        else
+        {
+            why = "an edition boundary was not found in the output";
+            goto done;
+        }
+    }
+    if (last < 0)
+    {
+        why = "no edition boundary was found in the output";
+        goto done;
+    }
+    // The output is the source shifted by a constant (sync start offset),
+    // give or take one frame where frame rate conversion moved a boundary.
+    int64_t offset = out[last] - m->edition_src[last];
+    for (int ii = 0; ii < n; ii++)
+    {
+        if (out[ii] < 0)
+        {
+            out[ii] = end;
+            if (llabs(end - (m->edition_src[ii] + offset)) > frame)
+            {
+                why = "an edition ends before the end of the output";
+                goto done;
+            }
+        }
+        else if (llabs(out[ii] - (m->edition_src[ii] + offset)) > frame)
+        {
+            why = "an edition boundary moved by more than one frame";
+            goto done;
+        }
+        if (ii > 0 && out[ii] <= out[ii - 1])
+        {
+            why = "edition boundaries are out of order in the output";
+            goto done;
+        }
+    }
+
+    uint8_t *data;
+    size_t size;
+    if (hb_edition_serialize(job->title->list_edition, m->edition_src, out, n,
+                             &data, &size) < 0)
+    {
+        why = "could not serialize the editions";
+        goto done;
+    }
+    ret = av_opt_set_bin(m->oc->priv_data, "chapters_payload", data, size, 0);
+    free(data);
+    if (ret < 0)
+    {
+        why = "the Matroska muxer does not accept editions (missing FFmpeg patch)";
+        goto done;
+    }
+    for (int ii = 0; ii < n; ii++)
+    {
+        hb_log("mux: edition boundary %d: source %.3f s -> output %.3f s",
+               ii + 1, m->edition_src[ii] / 1e9, out[ii] / 1e9);
+    }
+    ret = 0;
+
+done:
+    if (why != NULL)
+    {
+        hb_error("mux: cannot write the source editions: %s", why);
+        ret = -1;
+    }
+    free(out);
+    return ret;
 }
 
 static int avformatMux(hb_mux_object_t *m, hb_mux_data_t *track, hb_buffer_t *buf)
@@ -1540,7 +1725,13 @@ static int avformatMux(hb_mux_object_t *m, hb_mux_data_t *track, hb_buffer_t *bu
     {
         case MUX_TYPE_VIDEO:
         {
-            if (job->chapter_markers && buf->s.new_chap)
+            if (m->edition_src != NULL)
+            {
+                record_edition_boundary(m, buf->s.new_chap, m->pkt->pts,
+                                        m->pkt->duration,
+                                        m->pkt->flags & AV_PKT_FLAG_KEY);
+            }
+            else if (job->chapter_markers && buf->s.new_chap)
             {
                 if (track->current_chapter > 0)
                 {
@@ -1694,7 +1885,14 @@ static int avformatEnd(hb_mux_object_t *m)
         }
     }
 
-    if (job->chapter_markers)
+    if (m->edition_src != NULL)
+    {
+        if (write_editions(m, track) < 0)
+        {
+            *job->done_error = HB_ERROR_UNKNOWN;
+        }
+    }
+    else if (job->chapter_markers)
     {
         hb_chapter_t *chapter;
 
@@ -1779,6 +1977,9 @@ static int avformatEnd(hb_mux_object_t *m)
     }
 
     free(m->tracks);
+    free(m->edition_src);
+    free(m->edition_out);
+    free(m->edition_key);
 
     return 0;
 }

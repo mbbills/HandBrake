@@ -181,6 +181,7 @@ static void name_list_close(hb_list_t **_list)
     {
         hb_list_rem(list, name);
         free(name->language);
+        free(name->language_ietf);
         free(name->name);
         free(name);
     }
@@ -240,23 +241,25 @@ int hb_edition_list_has_ordered(const hb_list_t *list)
 /* Chapters element parsing                                                 */
 /* ---------------------------------------------------------------------- */
 
-static void add_name(hb_list_t *list, char *language, char *name)
+static void add_name(hb_list_t *list, char *language, char *language_ietf,
+                     char *name)
 {
     hb_edition_name_t *n = calloc(1, sizeof(*n));
     if (n == NULL)
     {
         free(language);
+        free(language_ietf);
         free(name);
         return;
     }
-    n->language = language;
-    n->name     = name;
+    n->language      = language;
+    n->language_ietf = language_ietf;
+    n->name          = name;
     hb_list_add(list, n);
 }
 
-/* ChapterDisplay or EditionDisplay. Only the first language of a display is
- * kept: BCP 47 if present (it overrides ChapLanguage per the specification),
- * otherwise ISO 639-2. */
+/* ChapterDisplay or EditionDisplay. Only the first ISO 639-2 and the first
+ * BCP 47 language of a display are kept. */
 static void parse_display(ebml_cursor_t *c, hb_list_t *list, int edition)
 {
     ebml_cursor_t child;
@@ -280,12 +283,7 @@ static void parse_display(ebml_cursor_t *c, hb_list_t *list, int edition)
             bcp47 = ebml_string(&child);
         }
     }
-    if (bcp47 != NULL)
-    {
-        free(lang);
-        lang = bcp47;
-    }
-    add_name(list, lang, string != NULL ? string : strdup(""));
+    add_name(list, lang, bcp47, string != NULL ? string : strdup(""));
 }
 
 static hb_chapter_atom_t * parse_atom(ebml_cursor_t *c, int depth, int *error)
@@ -772,11 +770,273 @@ int hb_edition_job_check(const hb_job_t *job)
     }
     if (why == NULL)
     {
-        // Validation passed, but the boundary keyframes, timestamp map and
-        // edition writer are not implemented yet. Refuse rather than write
-        // a file that silently lacks the editions that were asked for.
-        why = "writing ordered editions is not implemented yet";
+        return 0;
     }
     hb_error("Preserve editions: cannot preserve the source editions: %s", why);
     return -1;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Boundaries, time mapping and serialization                               */
+/* ---------------------------------------------------------------------- */
+
+static int cmp_int64(const void *a, const void *b)
+{
+    int64_t x = *(const int64_t *)a, y = *(const int64_t *)b;
+    return (x > y) - (x < y);
+}
+
+int64_t * hb_edition_boundaries(const hb_list_t *editions, int *count)
+{
+    int n = 0, cap = 0;
+    int64_t *list = NULL;
+
+    for (int ii = 0; ii < hb_list_count(editions); ii++)
+    {
+        hb_edition_t *edition = hb_list_item(editions, ii);
+        if (!edition->ordered)
+        {
+            continue;
+        }
+        // Only top level atoms of ordered editions define the route
+        for (int jj = 0; jj < hb_list_count(edition->list_atom); jj++)
+        {
+            hb_chapter_atom_t *atom = hb_list_item(edition->list_atom, jj);
+            if (n + 2 > cap)
+            {
+                cap = cap ? cap * 2 : 16;
+                int64_t *tmp = realloc(list, cap * sizeof(*list));
+                if (tmp == NULL)
+                {
+                    free(list);
+                    *count = 0;
+                    return NULL;
+                }
+                list = tmp;
+            }
+            list[n++] = atom->start;
+            if (atom->end >= 0)
+            {
+                list[n++] = atom->end;
+            }
+        }
+    }
+    if (n == 0)
+    {
+        free(list);
+        *count = 0;
+        return NULL;
+    }
+    qsort(list, n, sizeof(*list), cmp_int64);
+    int u = 1;
+    for (int ii = 1; ii < n; ii++)
+    {
+        if (list[ii] != list[u - 1])
+        {
+            list[u++] = list[ii];
+        }
+    }
+    *count = u;
+    return list;
+}
+
+/* Maps a source time onto the output timeline: boundaries map exactly; any
+ * other time keeps its distance to the closest boundary at or before it. */
+static int64_t map_time(int64_t t, const int64_t *src, const int64_t *out,
+                        int count)
+{
+    int ii = count - 1;
+    while (ii > 0 && src[ii] > t)
+    {
+        ii--;
+    }
+    int64_t mapped = out[ii] + (t - src[ii]);
+    return mapped < 0 ? 0 : mapped;
+}
+
+typedef struct
+{
+    uint8_t *data;
+    size_t   size;
+    size_t   alloc;
+    int      error;
+} ebml_buf_t;
+
+static void eb_put(ebml_buf_t *b, const void *data, size_t size)
+{
+    if (b->error)
+    {
+        return;
+    }
+    if (b->size + size > b->alloc)
+    {
+        size_t alloc = b->alloc ? b->alloc : 1024;
+        while (alloc < b->size + size)
+        {
+            alloc *= 2;
+        }
+        uint8_t *tmp = realloc(b->data, alloc);
+        if (tmp == NULL)
+        {
+            b->error = 1;
+            return;
+        }
+        b->data  = tmp;
+        b->alloc = alloc;
+    }
+    memcpy(b->data + b->size, data, size);
+    b->size += size;
+}
+
+static void eb_id(ebml_buf_t *b, uint32_t id)
+{
+    uint8_t buf[4];
+    int len = id > 0xFFFFFF ? 4 : id > 0xFFFF ? 3 : id > 0xFF ? 2 : 1;
+    for (int ii = 0; ii < len; ii++)
+    {
+        buf[ii] = id >> (8 * (len - 1 - ii));
+    }
+    eb_put(b, buf, len);
+}
+
+static void eb_size(ebml_buf_t *b, uint64_t size)
+{
+    uint8_t buf[8];
+    int len = 1;
+    // all ones is reserved for "unknown size"
+    while (len < 8 && size >= (1ULL << (7 * len)) - 1)
+    {
+        len++;
+    }
+    for (int ii = 0; ii < len; ii++)
+    {
+        buf[ii] = size >> (8 * (len - 1 - ii));
+    }
+    buf[0] |= 0x80 >> (len - 1);
+    eb_put(b, buf, len);
+}
+
+static void eb_element(ebml_buf_t *b, uint32_t id, const void *data, size_t size)
+{
+    eb_id(b, id);
+    eb_size(b, size);
+    eb_put(b, data, size);
+}
+
+static void eb_uint(ebml_buf_t *b, uint32_t id, uint64_t value)
+{
+    uint8_t buf[8];
+    int len = 1;
+    while (len < 8 && (value >> (8 * len)))
+    {
+        len++;
+    }
+    for (int ii = 0; ii < len; ii++)
+    {
+        buf[ii] = value >> (8 * (len - 1 - ii));
+    }
+    eb_element(b, id, buf, len);
+}
+
+static void eb_string(ebml_buf_t *b, uint32_t id, const char *value)
+{
+    eb_element(b, id, value, strlen(value));
+}
+
+static void eb_master(ebml_buf_t *b, uint32_t id, ebml_buf_t *child)
+{
+    if (child->error)
+    {
+        b->error = 1;
+    }
+    eb_element(b, id, child->data, child->size);
+    free(child->data);
+    memset(child, 0, sizeof(*child));
+}
+
+static void write_names(ebml_buf_t *b, const hb_list_t *names, int edition)
+{
+    for (int ii = 0; ii < hb_list_count(names); ii++)
+    {
+        hb_edition_name_t *name = hb_list_item(names, ii);
+        ebml_buf_t d = {0};
+        eb_string(&d, edition ? MKV_ID_EDITIONSTRING : MKV_ID_CHAPSTRING,
+                  name->name ? name->name : "");
+        if (!edition)
+        {
+            // ChapLanguage is mandatory (default "eng"); keep the source value
+            eb_string(&d, MKV_ID_CHAPLANGUAGE,
+                      name->language ? name->language : "eng");
+        }
+        if (name->language_ietf != NULL)
+        {
+            eb_string(&d, edition ? MKV_ID_EDITIONLANGUAGEIETF :
+                                    MKV_ID_CHAPLANGUAGEBCP47,
+                      name->language_ietf);
+        }
+        eb_master(b, edition ? MKV_ID_EDITIONDISPLAY : MKV_ID_CHAPTERDISPLAY, &d);
+    }
+}
+
+static void write_atoms(ebml_buf_t *b, const hb_list_t *atoms,
+                        const int64_t *src, const int64_t *out, int count,
+                        uint64_t *next_uid)
+{
+    for (int ii = 0; ii < hb_list_count(atoms); ii++)
+    {
+        hb_chapter_atom_t *atom = hb_list_item(atoms, ii);
+        ebml_buf_t a = {0};
+        // ChapterUID is mandatory; the source's value is kept when present
+        eb_uint(&a, MKV_ID_CHAPTERUID, atom->uid ? atom->uid : (*next_uid)++);
+        eb_uint(&a, MKV_ID_CHAPTERTIMESTART, map_time(atom->start, src, out, count));
+        if (atom->end >= 0)
+        {
+            eb_uint(&a, MKV_ID_CHAPTERTIMEEND, map_time(atom->end, src, out, count));
+        }
+        eb_uint(&a, MKV_ID_CHAPTERFLAGHIDDEN, atom->hidden);
+        eb_uint(&a, MKV_ID_CHAPTERFLAGENABLED, atom->enabled);
+        write_names(&a, atom->list_name, 0);
+        write_atoms(&a, atom->list_atom, src, out, count, next_uid);
+        eb_master(b, MKV_ID_CHAPTERATOM, &a);
+    }
+}
+
+int hb_edition_serialize(const hb_list_t *editions, const int64_t *src,
+                         const int64_t *out, int count,
+                         uint8_t **data, size_t *size)
+{
+    ebml_buf_t b = {0};
+    // Generated UIDs for atoms that had none; chosen far from small values
+    // that sources commonly use.
+    uint64_t next_uid = 0x4842000000000001ULL;
+
+    *data = NULL;
+    *size = 0;
+    if (count <= 0)
+    {
+        return -1;
+    }
+    for (int ii = 0; ii < hb_list_count(editions); ii++)
+    {
+        hb_edition_t *edition = hb_list_item(editions, ii);
+        ebml_buf_t e = {0};
+        if (edition->uid)
+        {
+            eb_uint(&e, MKV_ID_EDITIONUID, edition->uid);
+        }
+        eb_uint(&e, MKV_ID_EDITIONFLAGHIDDEN, edition->hidden);
+        eb_uint(&e, MKV_ID_EDITIONFLAGDEFAULT, edition->is_default);
+        eb_uint(&e, MKV_ID_EDITIONFLAGORDERED, edition->ordered);
+        write_names(&e, edition->list_name, 1);
+        write_atoms(&e, edition->list_atom, src, out, count, &next_uid);
+        eb_master(&b, MKV_ID_EDITIONENTRY, &e);
+    }
+    if (b.error)
+    {
+        free(b.data);
+        return -1;
+    }
+    *data = b.data;
+    *size = b.size;
+    return 0;
 }

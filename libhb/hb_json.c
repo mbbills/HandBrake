@@ -227,6 +227,10 @@ static hb_value_t * edition_names_to_array(const hb_list_t *names)
         {
             hb_dict_set(dict, "Language", hb_value_string(name->language));
         }
+        if (name->language_ietf != NULL)
+        {
+            hb_dict_set(dict, "LanguageIETF", hb_value_string(name->language_ietf));
+        }
         hb_value_array_append(array, dict);
     }
     return array;

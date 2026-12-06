@@ -1286,6 +1286,14 @@ static void log_chapter( sync_common_t *common, int chap_num,
     if ( !common->job )
         return;
 
+    if (common->job->preserve_editions)
+    {
+        // Marks are ordered edition boundaries, not source chapters
+        hb_log("sync: edition boundary %d at frame %d time %"PRId64,
+               chap_num - 1, nframes, pts);
+        return;
+    }
+
     c = hb_list_item( common->job->list_chapter, chap_num - 1 );
     if ( c && c->title )
     {

@@ -1822,6 +1822,14 @@ static void do_job(hb_job_t *job)
         *job->die = 1;
         goto cleanup;
     }
+    if (job->preserve_editions)
+    {
+        // Edition boundaries travel through the chapter mark path; encoders
+        // force a keyframe on a chapter mark only when markers are enabled.
+        // The muxer writes the source editions instead of flat chapters.
+        job->chapter_markers = 1;
+        hb_log("work: preserving the source's ordered Matroska editions");
+    }
 
     // This must be performed before initializing filters because
     // it can add the subtitle render filter.
