@@ -86,6 +86,7 @@ namespace HandBrakeWPF.Services.Encode.Model
             }
 
             this.IncludeChapterMarkers = task.IncludeChapterMarkers;
+            this.PreserveEditions = task.PreserveEditions;
             this.ChapterMarkersFilePath = task.ChapterMarkersFilePath;
 
             /* Subtitles */
@@ -263,6 +264,11 @@ namespace HandBrakeWPF.Services.Encode.Model
         /* Chapters */
 
         public bool IncludeChapterMarkers { get; set; }
+
+        /// <summary>
+        /// Gets or sets a value indicating whether the source's ordered Matroska editions are kept (MKV only).
+        /// </summary>
+        public bool PreserveEditions { get; set; }
 
         public string ChapterMarkersFilePath { get; set; }
 

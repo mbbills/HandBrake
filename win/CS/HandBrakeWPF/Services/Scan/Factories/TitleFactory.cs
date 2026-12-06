@@ -122,6 +122,11 @@ namespace HandBrakeWPF.Services.Scan.Factories
                 currentTrack++;
             }
 
+            if (title.EditionList != null)
+            {
+                converted.Editions = title.EditionList;
+            }
+
             int currentAudioTrack = 1;
             foreach (SourceAudioTrack track in title.AudioList)
             {

@@ -842,6 +842,141 @@ namespace HandBrakeWPF.Properties {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to Keep ordered editions.
+        /// </summary>
+        public static string ChaptersView_PreserveEditions {
+            get {
+                return ResourceManager.GetString("ChaptersView_PreserveEditions", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Keep the source's ordered Matroska editions (for example a t....
+        /// </summary>
+        public static string ChaptersView_PreserveEditionsToolTip {
+            get {
+                return ResourceManager.GetString("ChaptersView_PreserveEditionsToolTip", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Source editions: {0}.
+        /// </summary>
+        public static string ChaptersView_EditionsFound {
+            get {
+                return ResourceManager.GetString("ChaptersView_EditionsFound", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Edition {0}.
+        /// </summary>
+        public static string ChaptersView_EditionUnnamed {
+            get {
+                return ResourceManager.GetString("ChaptersView_EditionUnnamed", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to The source has no ordered Matroska editions..
+        /// </summary>
+        public static string ChaptersView_NoOrderedEditions {
+            get {
+                return ResourceManager.GetString("ChaptersView_NoOrderedEditions", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to The source has ordered editions. Choose MKV to keep them..
+        /// </summary>
+        public static string ChaptersView_EditionsNeedMkv {
+            get {
+                return ResourceManager.GetString("ChaptersView_EditionsNeedMkv", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Can't keep the source's editions.
+        /// </summary>
+        public static string PreserveEditions_RefusedHeader {
+            get {
+                return ResourceManager.GetString("PreserveEditions_RefusedHeader", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to The source has no ordered Matroska edition..
+        /// </summary>
+        public static string PreserveEditions_NoOrdered {
+            get {
+                return ResourceManager.GetString("PreserveEditions_NoOrdered", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Ordered editions can only be written to MKV. Choose MKV, or ....
+        /// </summary>
+        public static string PreserveEditions_NeedMkv {
+            get {
+                return ResourceManager.GetString("PreserveEditions_NeedMkv", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Only complete titles can be encoded with their editions (no ....
+        /// </summary>
+        public static string PreserveEditions_CompleteTitle {
+            get {
+                return ResourceManager.GetString("PreserveEditions_CompleteTitle", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to The video encoder is not qualified to place keyframes at edi....
+        /// </summary>
+        public static string PreserveEditions_Encoder {
+            get {
+                return ResourceManager.GetString("PreserveEditions_Encoder", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to SVT-AV1 places keyframes at edition boundaries only in const....
+        /// </summary>
+        public static string PreserveEditions_SvtQuality {
+            get {
+                return ResourceManager.GetString("PreserveEditions_SvtQuality", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to A chapter refers to another file (linked segments), which is....
+        /// </summary>
+        public static string PreserveEditions_Linked {
+            get {
+                return ResourceManager.GetString("PreserveEditions_Linked", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to A chapter carries chapter commands (menus), which is not sup....
+        /// </summary>
+        public static string PreserveEditions_Commands {
+            get {
+                return ResourceManager.GetString("PreserveEditions_Commands", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to An ordered chapter has no valid end time..
+        /// </summary>
+        public static string PreserveEditions_NoEnd {
+            get {
+                return ResourceManager.GetString("PreserveEditions_NoEnd", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to Duration.
         /// </summary>
         public static string ChaptersView_Duration {

@@ -35,6 +35,11 @@ namespace HandBrake.Interop.Interop.Json.Scan
         public List<SourceChapter> ChapterList { get; set; }
 
         /// <summary>
+        /// Gets or sets the Matroska editions of the source (null for other sources).
+        /// </summary>
+        public List<SourceEdition> EditionList { get; set; }
+
+        /// <summary>
         /// Gets or sets the color.
         /// </summary>
         public Color Color { get; set; }

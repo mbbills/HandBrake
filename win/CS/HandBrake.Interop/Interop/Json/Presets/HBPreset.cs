@@ -55,6 +55,11 @@ namespace HandBrake.Interop.Interop.Json.Presets
         public bool ChapterMarkers { get; set; }
 
         /// <summary>
+        /// Gets or sets a value indicating whether ordered Matroska editions are kept when the source has them.
+        /// </summary>
+        public bool PreserveEditions { get; set; }
+
+        /// <summary>
         /// Gets or sets the children array.
         /// </summary>
         public List<object> ChildrenArray { get; set; }

@@ -523,7 +523,10 @@ namespace HandBrakeWPF.ViewModels
             {
                 PreviewEncodeDuration = this.Duration, 
                 PreviewEncodeStartAt = this.SelectedPreviewImage, 
-                PointToPointMode = PointToPointMode.Preview
+                PointToPointMode = PointToPointMode.Preview,
+
+                // A preview is a part of the title, so it can't keep the source's editions.
+                PreserveEditions = false
             };
 
             // Filename handling.

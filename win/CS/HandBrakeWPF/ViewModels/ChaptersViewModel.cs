@@ -19,6 +19,7 @@ namespace HandBrakeWPF.ViewModels
     using HandBrake.App.Core.Utilities;
 
     using HandBrakeWPF.EventArgs;
+    using HandBrakeWPF.Helpers;
     using HandBrakeWPF.Properties;
     using HandBrakeWPF.Services.Interfaces;
     using HandBrakeWPF.Services.Presets.Model;
@@ -28,6 +29,7 @@ namespace HandBrakeWPF.ViewModels
     using HandBrakeWPF.ViewModels.Interfaces;
 
     using ChapterMarker = Services.Encode.Model.Models.ChapterMarker;
+    using OutputFormat = Services.Encode.Model.Models.OutputFormat;
     using EncodeTask = Services.Encode.Model.EncodeTask;
     using GeneralApplicationException = HandBrake.App.Core.Exceptions.GeneralApplicationException;
 
@@ -35,6 +37,7 @@ namespace HandBrakeWPF.ViewModels
     {
         private readonly IErrorService errorService;
         private List<Chapter> sourceChaptersList;
+        private Title currentTitle;
 
         public ChaptersViewModel(IWindowManager windowManager, IUserSettingService userSettingService, IErrorService errorService)
         {
@@ -65,6 +68,77 @@ namespace HandBrakeWPF.ViewModels
                 this.Task.IncludeChapterMarkers = value;
                 this.NotifyOfPropertyChange(() => this.IncludeChapterMarkers);
                 this.OnTabStatusChanged(null);
+            }
+        }
+
+        /// <summary>
+        /// Gets or sets a value indicating whether the source's ordered Matroska editions are kept.
+        /// </summary>
+        public bool PreserveEditions
+        {
+            get
+            {
+                return this.Task.PreserveEditions;
+            }
+            set
+            {
+                this.Task.PreserveEditions = value;
+                this.NotifyOfPropertyChange(() => this.PreserveEditions);
+                this.NotifyOfPropertyChange(() => this.EditionsStatus);
+                this.OnTabStatusChanged(null);
+            }
+        }
+
+        /// <summary>
+        /// Gets a value indicating whether the source has ordered editions that MKV output can keep.
+        /// The box stays enabled while checked so it can always be turned off.
+        /// </summary>
+        public bool CanPreserveEditions
+        {
+            get
+            {
+                return this.PreserveEditions || (this.SourceHasOrderedEditions && this.Task.OutputFormat == OutputFormat.Mkv);
+            }
+        }
+
+        /// <summary>
+        /// Gets a value indicating whether the source has at least one ordered Matroska edition.
+        /// </summary>
+        public bool SourceHasOrderedEditions
+        {
+            get
+            {
+                return this.currentTitle != null && this.currentTitle.HasOrderedEditions;
+            }
+        }
+
+        /// <summary>
+        /// Gets the line shown next to the box: the source's editions, or why they can't be kept.
+        /// </summary>
+        public string EditionsStatus
+        {
+            get
+            {
+                if (this.PreserveEditions)
+                {
+                    string reason = EditionsHelper.GetRefusalReason(this.Task, this.currentTitle);
+                    if (reason != null)
+                    {
+                        return reason;
+                    }
+                }
+
+                if (!this.SourceHasOrderedEditions)
+                {
+                    return Resources.ChaptersView_NoOrderedEditions;
+                }
+
+                if (this.Task.OutputFormat != OutputFormat.Mkv)
+                {
+                    return Resources.ChaptersView_EditionsNeedMkv;
+                }
+
+                return string.Format(Resources.ChaptersView_EditionsFound, EditionsHelper.Describe(this.currentTitle));
             }
         }
 
@@ -250,10 +324,21 @@ namespace HandBrakeWPF.ViewModels
         {
             this.Task = task;
 
+            this.currentTitle = title;
+
             if (preset != null)
             {
                 this.IncludeChapterMarkers = preset.Task.IncludeChapterMarkers;
+
+                // A preset means "keep editions when the source has them".
+                this.PreserveEditions = preset.Task.PreserveEditions && this.SourceHasOrderedEditions;
             }
+            else if (!this.SourceHasOrderedEditions)
+            {
+                this.PreserveEditions = false;
+            }
+
+            this.RefreshEditions();
 
             this.sourceChaptersList = title.Chapters;
             this.SetSourceChapters(title.Chapters);
@@ -272,6 +357,8 @@ namespace HandBrakeWPF.ViewModels
         {
             this.Task = task;
             this.IncludeChapterMarkers = preset.Task.IncludeChapterMarkers;
+            this.PreserveEditions = preset.Task.PreserveEditions && this.SourceHasOrderedEditions;
+            this.RefreshEditions();
             this.NotifyOfPropertyChange(() => this.Chapters);
         }
 
@@ -286,12 +373,30 @@ namespace HandBrakeWPF.ViewModels
             this.Task = task;
 
             this.NotifyOfPropertyChange(() => this.IncludeChapterMarkers);
+            this.RefreshEditions();
             this.NotifyOfPropertyChange(() => this.Chapters);
+        }
+
+        /// <summary>
+        /// Refresh the editions controls after a change elsewhere (container, encoder, range).
+        /// </summary>
+        public void RefreshEditions()
+        {
+            this.NotifyOfPropertyChange(() => this.PreserveEditions);
+            this.NotifyOfPropertyChange(() => this.CanPreserveEditions);
+            this.NotifyOfPropertyChange(() => this.SourceHasOrderedEditions);
+            this.NotifyOfPropertyChange(() => this.EditionsStatus);
         }
 
         public bool MatchesPreset(Preset preset)
         {
             if (preset.Task.IncludeChapterMarkers != this.IncludeChapterMarkers)
+            {
+                return false;
+            }
+
+            // Without ordered editions in the source the preset's setting can't apply, so it can't differ.
+            if (this.SourceHasOrderedEditions && preset.Task.PreserveEditions != this.PreserveEditions)
             {
                 return false;
             }

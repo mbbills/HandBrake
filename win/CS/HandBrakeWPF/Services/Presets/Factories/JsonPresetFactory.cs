@@ -435,6 +435,7 @@ namespace HandBrakeWPF.Services.Presets.Factories
 
             /* Chapter Marker Settings */
             preset.Task.IncludeChapterMarkers = importedPreset.ChapterMarkers;
+            preset.Task.PreserveEditions = importedPreset.PreserveEditions;
 
             return preset;
         }
@@ -553,6 +554,7 @@ namespace HandBrakeWPF.Services.Presets.Factories
 
             // Chapters
             preset.ChapterMarkers = export.Task.IncludeChapterMarkers;
+            preset.PreserveEditions = export.Task.PreserveEditions;
 
             // Output Settings
             preset.FileFormat = EnumHelper<OutputFormat>.GetShortName(export.Task.OutputFormat);

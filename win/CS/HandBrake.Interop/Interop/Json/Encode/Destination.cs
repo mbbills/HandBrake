@@ -27,6 +27,12 @@ namespace HandBrake.Interop.Interop.Json.Encode
         public bool ChapterMarkers { get; set; }
 
         /// <summary>
+        /// Gets or sets a value indicating whether the source's ordered Matroska editions are kept (MKV only).
+        /// libhb refuses the job, rather than flattening the editions, if it can't keep them.
+        /// </summary>
+        public bool PreserveEditions { get; set; }
+
+        /// <summary>
         /// Use Legacy A/V Alignment rather than Edit Lists.
         /// </summary>
         public bool AlignAVStart { get; set; }

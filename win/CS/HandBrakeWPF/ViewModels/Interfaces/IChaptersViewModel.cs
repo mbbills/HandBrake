@@ -14,5 +14,9 @@ namespace HandBrakeWPF.ViewModels.Interfaces
     /// </summary>
     public interface IChaptersViewModel : ITabInterface
     {
+        /// <summary>
+        /// Refresh the "Keep ordered editions" controls after the container, encoder or range changed.
+        /// </summary>
+        void RefreshEditions();
     }
 }

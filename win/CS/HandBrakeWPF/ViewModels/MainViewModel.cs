@@ -1074,6 +1074,14 @@ namespace HandBrakeWPF.ViewModels
                 return new AddQueueError(Resources.Main_MatchingFileOverwriteWarning, Resources.Error, MessageBoxButton.OK, MessageBoxImage.Error);
             }
 
+            // Keeping ordered editions was asked for: refuse here, with the reason, rather than let libhb
+            // refuse the job when it starts. Editions are never silently flattened.
+            string editionsError = EditionsHelper.GetRefusalReason(this.CurrentTask, this.SelectedTitle);
+            if (editionsError != null)
+            {
+                return new AddQueueError(editionsError, Resources.PreserveEditions_RefusedHeader, MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+
             if (File.Exists(this.CurrentTask.Destination))
             {
                 FileOverwriteBehaviour behaviour = (FileOverwriteBehaviour)this.userSettingService.GetUserSetting<int>(UserSettingConstants.FileOverwriteBehaviour);
@@ -2589,6 +2597,7 @@ namespace HandBrakeWPF.ViewModels
             this.AudioViewModel.RefreshTask(this.CurrentTask.OutputFormat);
             this.SubtitleViewModel.RefreshTask();
             this.MetaDataViewModel.RefreshMetadataKeys();
+            this.ChaptersViewModel.RefreshEditions();
         }
     }
 }

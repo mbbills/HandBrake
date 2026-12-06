@@ -11,6 +11,7 @@
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
@@ -26,7 +27,16 @@
             <Button Content="{x:Static Properties:Resources.ChaptersView_Export}" Name="export" Grid.Column="3" Width="75" Command="{Binding RelayCommand}" CommandParameter="Export" />
         </Grid>
 
-        <ListView Grid.Row="1" Margin="10" VerticalAlignment="Stretch" x:Name="chaptersList"
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="10,8,10,0">
+            <CheckBox Content="{x:Static Properties:Resources.ChaptersView_PreserveEditions}"
+                      IsChecked="{Binding PreserveEditions}" IsEnabled="{Binding CanPreserveEditions}"
+                      ToolTip="{x:Static Properties:Resources.ChaptersView_PreserveEditionsToolTip}"
+                      VerticalAlignment="Center" VerticalContentAlignment="Center" />
+            <TextBlock Text="{Binding EditionsStatus}" Margin="10,0,0,0" VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis" ToolTip="{Binding EditionsStatus}" />
+        </StackPanel>
+
+        <ListView Grid.Row="2" Margin="10" VerticalAlignment="Stretch" x:Name="chaptersList"
                   Background="Transparent"
                   ItemsSource="{Binding Chapters}" 
                   BorderBrush="{StaticResource Ui.ContrastLight}"

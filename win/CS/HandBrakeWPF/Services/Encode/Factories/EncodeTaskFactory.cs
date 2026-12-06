@@ -164,6 +164,7 @@ namespace HandBrakeWPF.Services.Encode.Factories
                     Optimize = job.Optimize
                 },
                 ChapterMarkers = job.IncludeChapterMarkers,
+                PreserveEditions = job.PreserveEditions,
                 AlignAVStart = job.AlignAVStart,
                 Mux = EnumHelper<OutputFormat>.GetShortName(job.OutputFormat), 
                 ChapterList = new List<Chapter>()

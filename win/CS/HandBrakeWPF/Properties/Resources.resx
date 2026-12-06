@@ -821,6 +821,55 @@ Hint: File overwrite behaviour can be controlled in preferences. </value>
   <data name="ChaptersView_CreateChapterMarkers" xml:space="preserve">
     <value>Create chapter markers</value>
   </data>
+  <data name="ChaptersView_PreserveEditions" xml:space="preserve">
+    <value>Keep ordered editions</value>
+  </data>
+  <data name="ChaptersView_PreserveEditionsToolTip" xml:space="preserve">
+    <value>Keep the source's ordered Matroska editions (for example a theatrical and an extended cut that share footage) as selectable editions in the output, instead of one chapter list.
+
+MKV output only. The whole title is encoded and HandBrake places a keyframe at every edition boundary. Edition names, flags and edition or chapter tags are kept.
+
+If the editions can't be kept, the encode is refused rather than flattened.</value>
+  </data>
+  <data name="ChaptersView_EditionsFound" xml:space="preserve">
+    <value>Source editions: {0}</value>
+  </data>
+  <data name="ChaptersView_EditionUnnamed" xml:space="preserve">
+    <value>Edition {0}</value>
+  </data>
+  <data name="ChaptersView_NoOrderedEditions" xml:space="preserve">
+    <value>The source has no ordered Matroska editions.</value>
+  </data>
+  <data name="ChaptersView_EditionsNeedMkv" xml:space="preserve">
+    <value>The source has ordered editions. Choose MKV to keep them.</value>
+  </data>
+  <data name="PreserveEditions_RefusedHeader" xml:space="preserve">
+    <value>Can't keep the source's editions</value>
+  </data>
+  <data name="PreserveEditions_NoOrdered" xml:space="preserve">
+    <value>The source has no ordered Matroska edition.</value>
+  </data>
+  <data name="PreserveEditions_NeedMkv" xml:space="preserve">
+    <value>Ordered editions can only be written to MKV. Choose MKV, or turn off "Keep ordered editions" on the Chapters tab.</value>
+  </data>
+  <data name="PreserveEditions_CompleteTitle" xml:space="preserve">
+    <value>Only complete titles can be encoded with their editions (no chapter, time or frame range).</value>
+  </data>
+  <data name="PreserveEditions_Encoder" xml:space="preserve">
+    <value>The video encoder is not qualified to place keyframes at edition boundaries. Use x264, x265 or SVT-AV1.</value>
+  </data>
+  <data name="PreserveEditions_SvtQuality" xml:space="preserve">
+    <value>SVT-AV1 places keyframes at edition boundaries only in constant quality mode.</value>
+  </data>
+  <data name="PreserveEditions_Linked" xml:space="preserve">
+    <value>A chapter refers to another file (linked segments), which is not supported.</value>
+  </data>
+  <data name="PreserveEditions_Commands" xml:space="preserve">
+    <value>A chapter carries chapter commands (menus), which is not supported.</value>
+  </data>
+  <data name="PreserveEditions_NoEnd" xml:space="preserve">
+    <value>An ordered chapter has no valid end time.</value>
+  </data>
   <data name="ChaptersView_Duration" xml:space="preserve">
     <value>Duration</value>
   </data>

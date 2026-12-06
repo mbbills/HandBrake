@@ -15,6 +15,7 @@ namespace HandBrakeWPF.Services.Scan.Model
     using System.Linq;
 
     using HandBrake.Interop.Interop.Interfaces.Model.Picture;
+    using HandBrake.Interop.Interop.Json.Scan;
     using HandBrake.Interop.Interop.Json.Shared;
 
     using Size = HandBrakeWPF.Model.Picture.Size;
@@ -31,6 +32,7 @@ namespace HandBrakeWPF.Services.Scan.Model
         {
             this.AudioTracks = new List<Audio>();
             this.Chapters = new List<Chapter>();
+            this.Editions = new List<SourceEdition>();
             this.Subtitles = new List<Subtitle>();
             this.Metadata = new Dictionary<string, string>();
             this.ColorInformation = new ColorInfo();
@@ -43,6 +45,16 @@ namespace HandBrakeWPF.Services.Scan.Model
         /// Gets or sets a Collection of chapters in this Title
         /// </summary>
         public List<Chapter> Chapters { get; set; }
+
+        /// <summary>
+        /// Gets or sets the Matroska editions of the source, as scanned (empty for other sources).
+        /// </summary>
+        public List<SourceEdition> Editions { get; set; }
+
+        /// <summary>
+        /// Gets a value indicating whether the source has at least one ordered Matroska edition.
+        /// </summary>
+        public bool HasOrderedEditions => this.Editions != null && this.Editions.Any(e => e.Ordered);
 
         /// <summary>
         /// Gets or sets a Collection of audio tracks associated with this Title
