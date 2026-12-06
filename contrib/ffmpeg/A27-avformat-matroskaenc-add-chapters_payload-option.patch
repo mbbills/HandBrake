@@ -11,23 +11,30 @@ from AVFormatContext.chapters. It may be set any time before the trailer
 is written; chapters not written with the header are written at the
 trailer and indexed in the SeekHead as before.
 
----
- libavformat/matroskaenc.c | 17 ++++++++++++++++-
- 1 file changed, 16 insertions(+), 1 deletions(-)
+Edition names are often stored as TITLE tags targeted by EditionUID
+rather than as EditionDisplay. A second option, chapters_tags_payload,
+takes Tag elements that target the supplied editions or chapters; they
+are written in a Tags element of their own right after the Chapters
+element (as the muxer already does for chapter tags written late).
 
-diff --git a/libavformat/matroskaenc.c b/libavformat/matroskaenc.c
+---
+ libavformat/matroskaenc.c | 30 ++++++++++++++++++++++++++++-
+ 1 file changed, 29 insertions(+), 1 deletions(-)
+
 --- a/libavformat/matroskaenc.c
 +++ b/libavformat/matroskaenc.c
-@@ -248,6 +248,8 @@
+@@ -248,6 +248,10 @@
      int                 have_video;
  
      int                 wrote_chapters;
 +    uint8_t            *chapters_payload;
 +    int                 chapters_payload_size;
++    uint8_t            *chapters_tags_payload;
++    int                 chapters_tags_payload_size;
      int                 wrote_tags;
  
      int                 reserve_cues_space;
-@@ -2415,7 +2417,21 @@
+@@ -2415,7 +2419,31 @@
      AVRational scale = {1, 1E9};
      int ret, create_new_ids;
  
@@ -43,18 +50,29 @@ diff --git a/libavformat/matroskaenc.c b/libavformat/matroskaenc.c
 +            return ret;
 +        avio_write(dyn_cp, mkv->chapters_payload, mkv->chapters_payload_size);
 +        mkv->wrote_chapters = 1;
-+        return end_ebml_master_crc32(pb, &dyn_cp, mkv, MATROSKA_ID_CHAPTERS, 0, 0, 1);
++        ret = end_ebml_master_crc32(pb, &dyn_cp, mkv, MATROSKA_ID_CHAPTERS, 0, 0, 1);
++        if (ret < 0 || mkv->chapters_tags_payload_size <= 0)
++            return ret;
++        /* Tag elements that target the supplied editions/chapters, in a
++         * Tags element of their own (as for chapter tags written late). */
++        ret = start_ebml_master_crc32(&dyn_tags, mkv);
++        if (ret < 0)
++            return ret;
++        avio_write(dyn_tags, mkv->chapters_tags_payload,
++                   mkv->chapters_tags_payload_size);
++        return end_ebml_master_crc32(pb, &dyn_tags, mkv, MATROSKA_ID_TAGS, 0, 0, 1);
 +    }
 +
 +    if (!s->nb_chapters)
          return 0;
  
      ret = start_ebml_master_crc32(&dyn_cp, mkv);
-@@ -3695,6 +3711,7 @@
+@@ -3695,6 +3723,8 @@
      { "allow_raw_vfw", "allow raw VFW mode", OFFSET(allow_raw_vfw), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, FLAGS },
      { "flipped_raw_rgb", "store raw RGB bitmaps in VFW mode in bottom-up mode", OFFSET(flipped_raw_rgb), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, FLAGS },
      { "write_crc32", "write a CRC32 element inside every Level 1 element", OFFSET(write_crc), AV_OPT_TYPE_BOOL, { .i64 = 1 }, 0, 1, FLAGS },
 +    { "chapters_payload", "EditionEntry elements written as the Chapters element instead of the AVChapters; may be set until the trailer is written", OFFSET(chapters_payload), AV_OPT_TYPE_BINARY, { .str = NULL }, 0, 0, FLAGS },
++    { "chapters_tags_payload", "Tag elements targeting the chapters_payload editions/chapters, written in a Tags element after them", OFFSET(chapters_tags_payload), AV_OPT_TYPE_BINARY, { .str = NULL }, 0, 0, FLAGS },
      { "default_mode", "control how a track's FlagDefault is inferred", OFFSET(default_mode), AV_OPT_TYPE_INT, { .i64 = DEFAULT_MODE_PASSTHROUGH }, DEFAULT_MODE_INFER, DEFAULT_MODE_PASSTHROUGH, FLAGS, .unit = "default_mode" },
      { "infer", "for each track type, mark each track of disposition default as default; if none exists, mark the first track as default", 0, AV_OPT_TYPE_CONST, { .i64 = DEFAULT_MODE_INFER }, 0, 0, FLAGS, .unit = "default_mode" },
      { "infer_no_subs", "for each track type, mark each track of disposition default as default; for audio and video: if none exists, mark the first track as default", 0, AV_OPT_TYPE_CONST, { .i64 = DEFAULT_MODE_INFER_NO_SUBS }, 0, 0, FLAGS, .unit = "default_mode" },
