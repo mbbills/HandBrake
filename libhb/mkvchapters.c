@@ -55,10 +55,26 @@
 #define MKV_ID_CHAPLANGUAGE         0x437C
 #define MKV_ID_CHAPLANGUAGEBCP47    0x437D
 
+#define MKV_ID_TAGS                 0x1254C367
+#define MKV_ID_TAG                  0x7373
+#define MKV_ID_TARGETS              0x63C0
+#define MKV_ID_TARGETTYPEVALUE      0x68CA
+#define MKV_ID_TAGTRACKUID          0x63C5
+#define MKV_ID_TAGEDITIONUID        0x63C9
+#define MKV_ID_TAGCHAPTERUID        0x63C4
+#define MKV_ID_TAGATTACHMENTUID     0x63C6
+#define MKV_ID_SIMPLETAG            0x67C8
+#define MKV_ID_TAGNAME              0x45A3
+#define MKV_ID_TAGLANGUAGE          0x447A
+#define MKV_ID_TAGLANGUAGEBCP47     0x447B
+#define MKV_ID_TAGSTRING            0x4487
+
 #define MKV_SIZE_UNKNOWN            UINT64_MAX
 #define MKV_MAX_CHAPTERS_SIZE       (16 * 1024 * 1024)
 #define MKV_MAX_ATOM_DEPTH          16
 #define MKV_MAX_TOP_LEVEL_ELEMENTS  100000
+#define MKV_MAX_TAGS_ELEMENTS       16
+#define MKV_MAX_TARGET_UIDS         1024
 
 /* ---------------------------------------------------------------------- */
 /* In-memory EBML cursor                                                   */
@@ -235,6 +251,35 @@ int hb_edition_list_has_ordered(const hb_list_t *list)
         }
     }
     return 0;
+}
+
+static void tag_free(hb_edition_tag_t *tag)
+{
+    if (tag == NULL)
+    {
+        return;
+    }
+    free(tag->data);
+    free(tag->edition_uid);
+    free(tag->chapter_uid);
+    name_list_close(&tag->list_title);
+    free(tag);
+}
+
+void hb_edition_tag_list_close(hb_list_t **_list)
+{
+    hb_list_t *list = *_list;
+    hb_edition_tag_t *tag;
+    if (list == NULL)
+    {
+        return;
+    }
+    while ((tag = hb_list_item(list, 0)) != NULL)
+    {
+        hb_list_rem(list, tag);
+        tag_free(tag);
+    }
+    hb_list_close(_list);
 }
 
 /* ---------------------------------------------------------------------- */
@@ -435,7 +480,138 @@ int hb_mkv_parse_chapters(const uint8_t *data, size_t size, hb_list_t *list)
 }
 
 /* ---------------------------------------------------------------------- */
-/* Locating the Chapters element in a file                                  */
+/* Tags element parsing                                                     */
+/* ---------------------------------------------------------------------- */
+
+static int add_uid(uint64_t **uids, int *count, uint64_t uid)
+{
+    if (*count >= MKV_MAX_TARGET_UIDS)
+    {
+        return -1;
+    }
+    uint64_t *n = realloc(*uids, (*count + 1) * sizeof(**uids));
+    if (n == NULL)
+    {
+        return -1;
+    }
+    n[(*count)++] = uid;
+    *uids = n;
+    return 0;
+}
+
+/* Parses the payload of a Matroska Tags element. Tags whose targets are
+ * editions and/or chapters only are appended to list; tags for tracks,
+ * attachments or the whole segment are not edition metadata and are left to
+ * the normal metadata handling. *unsupported counts edition/chapter tags
+ * that also target tracks or attachments, or use UID 0 ("all"); those are
+ * not kept. Returns -1 if the element is malformed. */
+int hb_mkv_parse_tags(const uint8_t *data, size_t size, hb_list_t *list,
+                      int *unsupported)
+{
+    ebml_cursor_t c = { data, 0, size, 0 }, tag_c, child, item;
+    uint32_t id, cid, iid;
+    int error = 0;
+
+    while (!error)
+    {
+        size_t start = c.pos;
+        if (!ebml_next(&c, &id, &tag_c))
+        {
+            break;
+        }
+        if (id != MKV_ID_TAG)
+        {
+            continue;
+        }
+        hb_edition_tag_t *tag = calloc(1, sizeof(*tag));
+        if (tag == NULL || (tag->list_title = hb_list_init()) == NULL)
+        {
+            tag_free(tag);
+            return -1;
+        }
+        tag->type_value = 50;
+        int other_target = 0;
+        while (ebml_next(&tag_c, &cid, &child))
+        {
+            if (cid == MKV_ID_TARGETS)
+            {
+                while (ebml_next(&child, &iid, &item))
+                {
+                    uint64_t v = ebml_uint(&item);
+                    if (iid == MKV_ID_TARGETTYPEVALUE)
+                    {
+                        tag->type_value = v;
+                    }
+                    else if (iid == MKV_ID_TAGEDITIONUID)
+                    {
+                        other_target |= v == 0;
+                        error |= add_uid(&tag->edition_uid, &tag->edition_uid_count, v) < 0;
+                    }
+                    else if (iid == MKV_ID_TAGCHAPTERUID)
+                    {
+                        other_target |= v == 0;
+                        error |= add_uid(&tag->chapter_uid, &tag->chapter_uid_count, v) < 0;
+                    }
+                    else if (iid == MKV_ID_TAGTRACKUID || iid == MKV_ID_TAGATTACHMENTUID)
+                    {
+                        other_target = 1;
+                    }
+                }
+                error |= child.error;
+            }
+            else if (cid == MKV_ID_SIMPLETAG)
+            {
+                char *name = NULL, *string = NULL, *lang = NULL, *bcp47 = NULL;
+                while (ebml_next(&child, &iid, &item))
+                {
+                    char **dst = iid == MKV_ID_TAGNAME ? &name :
+                                 iid == MKV_ID_TAGSTRING ? &string :
+                                 iid == MKV_ID_TAGLANGUAGE ? &lang :
+                                 iid == MKV_ID_TAGLANGUAGEBCP47 ? &bcp47 : NULL;
+                    if (dst != NULL && *dst == NULL)
+                    {
+                        *dst = ebml_string(&item);
+                    }
+                }
+                error |= child.error;
+                if (name != NULL && string != NULL && strcmp(name, "TITLE") == 0)
+                {
+                    add_name(tag->list_title, lang, bcp47, string);
+                    lang = bcp47 = string = NULL;
+                }
+                free(name);
+                free(string);
+                free(lang);
+                free(bcp47);
+            }
+        }
+        error |= tag_c.error;
+        if (error || tag->edition_uid_count + tag->chapter_uid_count == 0)
+        {
+            tag_free(tag);
+            continue;
+        }
+        if (other_target)
+        {
+            (*unsupported)++;
+            tag_free(tag);
+            continue;
+        }
+        tag->size = tag_c.end - start;
+        tag->data = malloc(tag->size);
+        if (tag->data == NULL)
+        {
+            tag_free(tag);
+            return -1;
+        }
+        memcpy(tag->data, data + start, tag->size);
+        hb_list_add(list, tag);
+    }
+    return (error || c.error) ? -1 : 0;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Locating the Chapters and Tags elements in a file                        */
 /* ---------------------------------------------------------------------- */
 
 static int file_vint(FILE *f, uint64_t *value, int keep_marker)
@@ -473,36 +649,62 @@ static int file_header(FILE *f, uint32_t *id, uint64_t *size)
     return 0;
 }
 
-static int read_chapters_at(FILE *f, off_t pos, hb_list_t *list)
+/* Reads the payload of the element with the given ID at pos (at most cap
+ * bytes). Caller frees *data. */
+static int read_element_at(FILE *f, off_t pos, uint32_t want, uint64_t cap,
+                           uint8_t **data, uint64_t *size)
 {
     uint32_t id;
-    uint64_t size;
 
-    if (fseeko(f, pos, SEEK_SET) != 0 || file_header(f, &id, &size) < 0 ||
-        id != MKV_ID_CHAPTERS || size == MKV_SIZE_UNKNOWN ||
-        size > MKV_MAX_CHAPTERS_SIZE)
+    *data = NULL;
+    if (fseeko(f, pos, SEEK_SET) != 0 || file_header(f, &id, size) < 0 ||
+        id != want || *size == MKV_SIZE_UNKNOWN || *size > cap)
     {
         return -1;
     }
-    uint8_t *data = malloc(size ? size : 1);
-    if (data == NULL)
+    *data = malloc(*size ? *size : 1);
+    if (*data == NULL || fread(*data, 1, *size, f) != *size)
     {
+        free(*data);
+        *data = NULL;
         return -1;
     }
-    int ret = -1;
-    if (fread(data, 1, size, f) == size)
-    {
-        ret = hb_mkv_parse_chapters(data, size, list);
-    }
-    free(data);
-    return ret;
+    return 0;
 }
 
-/* Returns the absolute position of the Chapters element listed in the
- * SeekHead at pos, 0 if it is not listed, -1 on error. A SeekHead may point
- * to a second SeekHead; that is followed once. */
-static off_t seekhead_chapters(FILE *f, off_t segment_data, off_t pos,
-                               uint64_t size, int follow)
+typedef struct
+{
+    off_t chapters;                         // 0 if not found
+    off_t tags[MKV_MAX_TAGS_ELEMENTS];
+    int   tags_count;
+} level1_t;
+
+static void add_level1(level1_t *l1, uint32_t id, off_t pos)
+{
+    if (id == MKV_ID_CHAPTERS && l1->chapters == 0)
+    {
+        l1->chapters = pos;
+    }
+    else if (id == MKV_ID_TAGS)
+    {
+        for (int ii = 0; ii < l1->tags_count; ii++)
+        {
+            if (l1->tags[ii] == pos)
+            {
+                return;
+            }
+        }
+        if (l1->tags_count < MKV_MAX_TAGS_ELEMENTS)
+        {
+            l1->tags[l1->tags_count++] = pos;
+        }
+    }
+}
+
+/* Records the Chapters and Tags elements listed in the SeekHead at pos.
+ * A SeekHead may point to a second SeekHead; that is followed once. */
+static int seekhead_scan(FILE *f, off_t segment_data, off_t pos,
+                         uint64_t size, int follow, level1_t *l1)
 {
     if (size > 1024 * 1024)
     {
@@ -517,7 +719,7 @@ static off_t seekhead_chapters(FILE *f, off_t segment_data, off_t pos,
     }
     ebml_cursor_t c = { data, 0, size, 0 }, seek, item;
     uint32_t id, iid;
-    off_t found = 0, next_seekhead = 0;
+    off_t next_seekhead = 0;
     while (ebml_next(&c, &id, &seek))
     {
         if (id != MKV_ID_SEEK)
@@ -540,18 +742,20 @@ static off_t seekhead_chapters(FILE *f, off_t segment_data, off_t pos,
         {
             continue;
         }
-        if (target == MKV_ID_CHAPTERS && found == 0)
+        if (target == MKV_ID_SEEKHEAD)
         {
-            found = segment_data + (off_t)position;
+            if (next_seekhead == 0 && segment_data + (off_t)position != pos)
+            {
+                next_seekhead = segment_data + (off_t)position;
+            }
         }
-        else if (target == MKV_ID_SEEKHEAD && next_seekhead == 0 &&
-                 segment_data + (off_t)position != pos)
+        else if (target <= UINT32_MAX)
         {
-            next_seekhead = segment_data + (off_t)position;
+            add_level1(l1, (uint32_t)target, segment_data + (off_t)position);
         }
     }
     free(data);
-    if (found == 0 && next_seekhead != 0 && follow)
+    if (next_seekhead != 0 && follow)
     {
         uint32_t nid;
         uint64_t nsize;
@@ -559,18 +763,19 @@ static off_t seekhead_chapters(FILE *f, off_t segment_data, off_t pos,
             file_header(f, &nid, &nsize) == 0 && nid == MKV_ID_SEEKHEAD &&
             nsize != MKV_SIZE_UNKNOWN)
         {
-            return seekhead_chapters(f, segment_data, ftello(f), nsize, 0);
+            return seekhead_scan(f, segment_data, ftello(f), nsize, 0, l1);
         }
     }
-    return found;
+    return 0;
 }
 
-int hb_mkv_read_editions(const char *path, hb_list_t *out)
+int hb_mkv_read_editions(const char *path, hb_list_t *out, hb_list_t *tags_out)
 {
     uint32_t id;
     uint64_t size;
     int ret = -1;
-    hb_list_t *list;
+    hb_list_t *list, *tags;
+    level1_t l1 = { 0 };
     FILE *f = hb_fopen(path, "rb");
 
     if (f == NULL)
@@ -578,6 +783,7 @@ int hb_mkv_read_editions(const char *path, hb_list_t *out)
         return -1;
     }
     list = hb_list_init();
+    tags = hb_list_init();
     // EBML header
     if (file_header(f, &id, &size) < 0 || id != MKV_ID_EBML ||
         size == MKV_SIZE_UNKNOWN || fseeko(f, (off_t)size, SEEK_CUR) != 0)
@@ -595,46 +801,69 @@ int hb_mkv_read_editions(const char *path, hb_list_t *out)
     off_t pos = segment_data;
     int seekhead_checked = 0;
 
+    // Walk the top level elements (headers only) and the first SeekHead.
     for (int count = 0; count < MKV_MAX_TOP_LEVEL_ELEMENTS; count++)
     {
         if (segment_end >= 0 && pos >= segment_end)
         {
-            ret = 0;            // no Chapters element
             break;
         }
         if (fseeko(f, pos, SEEK_SET) != 0 || file_header(f, &id, &size) < 0)
         {
-            ret = 0;            // end of file
-            break;
+            break;              // end of file
         }
         off_t data = ftello(f);
-        if (id == MKV_ID_CHAPTERS)
-        {
-            ret = read_chapters_at(f, pos, list);
-            break;
-        }
+        add_level1(&l1, id, pos);
         if (id == MKV_ID_SEEKHEAD && !seekhead_checked && size != MKV_SIZE_UNKNOWN)
         {
             seekhead_checked = 1;
-            off_t chapters = seekhead_chapters(f, segment_data, data, size, 1);
-            if (chapters > 0)
-            {
-                ret = read_chapters_at(f, chapters, list);
-                break;
-            }
+            seekhead_scan(f, segment_data, data, size, 1, &l1);
         }
-        if (size == MKV_SIZE_UNKNOWN)
+        if (size == MKV_SIZE_UNKNOWN || (uint64_t)INT64_MAX - (uint64_t)data < size)
         {
             // Can't skip an element of unknown size (live streams);
-            // chapters, if any, were not found before it.
-            ret = 0;
-            break;
-        }
-        if ((uint64_t)INT64_MAX - (uint64_t)data < size)
-        {
+            // what follows is reachable through the SeekHead only.
             break;
         }
         pos = data + (off_t)size;
+    }
+
+    ret = 0;
+    if (l1.chapters != 0)
+    {
+        uint8_t *payload;
+        ret = read_element_at(f, l1.chapters, MKV_ID_CHAPTERS,
+                              MKV_MAX_CHAPTERS_SIZE, &payload, &size);
+        if (ret == 0)
+        {
+            ret = hb_mkv_parse_chapters(payload, size, list);
+        }
+        free(payload);
+    }
+    if (ret == 0 && tags_out != NULL && hb_list_count(list) > 0)
+    {
+        int unsupported = 0, bad = 0;
+        for (int ii = 0; ii < l1.tags_count && !bad; ii++)
+        {
+            uint8_t *payload;
+            bad = read_element_at(f, l1.tags[ii], MKV_ID_TAGS,
+                                  MKV_MAX_CHAPTERS_SIZE, &payload, &size) < 0 ||
+                  hb_mkv_parse_tags(payload, size, tags, &unsupported) < 0;
+            free(payload);
+        }
+        if (bad)
+        {
+            hb_log("scan: malformed Matroska Tags element, edition and "
+                   "chapter tags are ignored");
+            hb_edition_tag_list_close(&tags);
+            tags = hb_list_init();
+        }
+        if (unsupported)
+        {
+            hb_log("scan: %d edition/chapter tag(s) that also target tracks, "
+                   "attachments or all editions are not supported and are "
+                   "ignored", unsupported);
+        }
     }
 
 done:
@@ -642,15 +871,22 @@ done:
     if (ret == 0)
     {
         hb_edition_t *edition;
+        hb_edition_tag_t *tag;
         while ((edition = hb_list_item(list, 0)) != NULL)
         {
             hb_list_rem(list, edition);
             hb_list_add(out, edition);
         }
+        while (tags_out != NULL && (tag = hb_list_item(tags, 0)) != NULL)
+        {
+            hb_list_rem(tags, tag);
+            hb_list_add(tags_out, tag);
+        }
     }
     // A malformed Chapters element yields no editions at all, never a
     // partial edition graph.
     hb_edition_list_close(&list);
+    hb_edition_tag_list_close(&tags);
     return ret;
 }
 
@@ -675,19 +911,138 @@ static int count_atoms(hb_list_t *atoms)
     return count;
 }
 
-void hb_edition_list_log(const hb_list_t *list)
+static int tag_targets_edition_only(const hb_edition_tag_t *tag, uint64_t uid)
+{
+    return tag->chapter_uid_count == 0 && tag->edition_uid_count == 1 &&
+           tag->edition_uid[0] == uid;
+}
+
+const char * hb_edition_title(const hb_edition_t *edition, const hb_list_t *tags)
+{
+    const char *name = first_name(edition->list_name);
+    if (*name || edition->uid == 0)
+    {
+        return name;
+    }
+    for (int ii = 0; ii < hb_list_count(tags); ii++)
+    {
+        hb_edition_tag_t *tag = hb_list_item(tags, ii);
+        if (tag_targets_edition_only(tag, edition->uid) &&
+            hb_list_count(tag->list_title) > 0)
+        {
+            return first_name(tag->list_title);
+        }
+    }
+    return "";
+}
+
+void hb_edition_list_log(const hb_list_t *list, const hb_list_t *tags)
 {
     for (int ii = 0; ii < hb_list_count(list); ii++)
     {
         hb_edition_t *edition = hb_list_item(list, ii);
         hb_log("scan: edition %d \"%s\": %s%s%s%d chapters (%d top level)",
-               ii + 1, first_name(edition->list_name),
+               ii + 1, hb_edition_title(edition, tags),
                edition->ordered ? "ordered, " : "",
                edition->is_default ? "default, " : "",
                edition->hidden ? "hidden, " : "",
                count_atoms(edition->list_atom),
                hb_list_count(edition->list_atom));
     }
+    for (int ii = 0; ii < hb_list_count(tags); ii++)
+    {
+        hb_edition_tag_t *tag = hb_list_item(tags, ii);
+        hb_edition_name_t *title = hb_list_item(tag->list_title, 0);
+        hb_log("scan: tag %d for %d edition(s), %d chapter(s), type %"PRIu64
+               "%s%s%s%s%s", ii + 1, tag->edition_uid_count,
+               tag->chapter_uid_count, tag->type_value,
+               title ? ": TITLE \"" : "", title && title->name ? title->name : "",
+               title ? "\"" : "",
+               title && title->language ? " " : "",
+               title && title->language ? title->language : "");
+    }
+}
+
+/* ---------------------------------------------------------------------- */
+/* Edition and chapter tags for the output                                  */
+/* ---------------------------------------------------------------------- */
+
+static int atoms_have_uid(const hb_list_t *atoms, uint64_t uid)
+{
+    for (int ii = 0; ii < hb_list_count(atoms); ii++)
+    {
+        hb_chapter_atom_t *atom = hb_list_item(atoms, ii);
+        if (atom->uid == uid || atoms_have_uid(atom->list_atom, uid))
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int hb_edition_tags_serialize(const hb_list_t *editions, const hb_list_t *tags,
+                              uint8_t **data, size_t *size)
+{
+    size_t total = 0;
+    int kept = 0, dropped = 0;
+
+    *data = NULL;
+    *size = 0;
+    for (int pass = 0; pass < 2; pass++)
+    {
+        for (int ii = 0; ii < hb_list_count(tags); ii++)
+        {
+            hb_edition_tag_t *tag = hb_list_item(tags, ii);
+            int ok = 1;
+            for (int jj = 0; ok && jj < tag->edition_uid_count; jj++)
+            {
+                ok = 0;
+                for (int kk = 0; !ok && kk < hb_list_count(editions); kk++)
+                {
+                    hb_edition_t *edition = hb_list_item(editions, kk);
+                    ok = edition->uid != 0 && edition->uid == tag->edition_uid[jj];
+                }
+            }
+            for (int jj = 0; ok && jj < tag->chapter_uid_count; jj++)
+            {
+                ok = 0;
+                for (int kk = 0; !ok && kk < hb_list_count(editions); kk++)
+                {
+                    hb_edition_t *edition = hb_list_item(editions, kk);
+                    ok = atoms_have_uid(edition->list_atom, tag->chapter_uid[jj]);
+                }
+            }
+            if (pass == 0)
+            {
+                kept    += ok;
+                dropped += !ok;
+                total   += ok ? tag->size : 0;
+            }
+            else if (ok)
+            {
+                memcpy(*data + *size, tag->data, tag->size);
+                *size += tag->size;
+            }
+        }
+        if (pass == 0)
+        {
+            if (dropped)
+            {
+                hb_log("mux: %d edition/chapter tag(s) target UIDs "
+                       "that are not in the output, not written", dropped);
+            }
+            if (total == 0)
+            {
+                return 0;
+            }
+            *data = malloc(total);
+            if (*data == NULL)
+            {
+                return -1;
+            }
+        }
+    }
+    return kept;
 }
 
 /* ---------------------------------------------------------------------- */

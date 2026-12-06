@@ -17,12 +17,28 @@
  * malformed (items parsed so far are still appended). */
 int  hb_mkv_parse_chapters(const uint8_t *data, size_t size, hb_list_t *list);
 
-/* Reads the editions of a Matroska/WebM file and appends them to list.
- * Returns 0 if the file was read (nothing is appended if it has no
- * Chapters element), -1 on error, in which case nothing is appended. */
-int  hb_mkv_read_editions(const char *path, hb_list_t *list);
+/* Parses the payload of a Matroska Tags element; see mkvchapters.c. */
+int  hb_mkv_parse_tags(const uint8_t *data, size_t size, hb_list_t *list,
+                       int *unsupported);
 
-void hb_edition_list_log(const hb_list_t *list);
+/* Reads the editions of a Matroska/WebM file and appends them to list, and
+ * (if tags is not NULL and there are editions) the Tags that target
+ * editions or chapters only to tags. Returns 0 if the file was read (nothing
+ * is appended if it has no Chapters element), -1 on error, in which case
+ * nothing is appended. A malformed Tags element only drops the tags. */
+int  hb_mkv_read_editions(const char *path, hb_list_t *list, hb_list_t *tags);
+
+void hb_edition_list_log(const hb_list_t *list, const hb_list_t *tags);
+
+/* The edition's first EditionDisplay name, else the first TITLE of a tag
+ * that targets only this edition, else "". Never invented. */
+const char * hb_edition_title(const hb_edition_t *edition, const hb_list_t *tags);
+
+/* Concatenates the tags (complete Tag elements, as stored) whose every
+ * target UID exists in editions. Returns the number of tags written, -1 on
+ * error. Caller frees *data. */
+int  hb_edition_tags_serialize(const hb_list_t *editions, const hb_list_t *tags,
+                               uint8_t **data, size_t *size);
 
 /* Returns 0 if job->preserve_editions is off or can be honoured, otherwise
  * logs the reason and returns -1. */

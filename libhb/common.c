@@ -4918,6 +4918,7 @@ hb_title_t * hb_title_init( char * path, int index )
     t->list_subtitle      = hb_list_init();
     t->list_attachment    = hb_list_init();
     t->list_edition       = hb_list_init();
+    t->list_edition_tag   = hb_list_init();
     t->metadata           = hb_metadata_init();
     t->path               = strdup(path);
     // default to decoding mpeg2
@@ -4961,6 +4962,7 @@ void hb_title_close( hb_title_t ** _t )
     hb_list_close( &t->list_chapter );
 
     hb_edition_list_close(&t->list_edition);
+    hb_edition_tag_list_close(&t->list_edition_tag);
 
     while( ( audio = hb_list_item( t->list_audio, 0 ) ) )
     {

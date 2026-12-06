@@ -1572,6 +1572,26 @@ static int write_editions(hb_mux_object_t *m, hb_mux_data_t *video)
         why = "the Matroska muxer does not accept editions (missing FFmpeg patch)";
         goto done;
     }
+    int tags = hb_edition_tags_serialize(job->title->list_edition,
+                                         job->title->list_edition_tag,
+                                         &data, &size);
+    if (tags < 0)
+    {
+        why = "could not serialize the edition tags";
+        goto done;
+    }
+    if (tags > 0)
+    {
+        ret = av_opt_set_bin(m->oc->priv_data, "chapters_tags_payload",
+                             data, size, 0);
+        free(data);
+        if (ret < 0)
+        {
+            why = "the Matroska muxer does not accept edition tags (missing FFmpeg patch)";
+            goto done;
+        }
+        hb_log("mux: %d edition/chapter tag(s) written", tags);
+    }
     for (int ii = 0; ii < n; ii++)
     {
         hb_log("mux: edition boundary %d: source %.3f s -> output %.3f s",

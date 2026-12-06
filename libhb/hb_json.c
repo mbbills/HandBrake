@@ -10,6 +10,7 @@
 #include <jansson.h>
 #include "handbrake/handbrake.h"
 #include "handbrake/hb_json.h"
+#include "handbrake/mkvchapters.h"
 #include "libavutil/base64.h"
 
 /**
@@ -270,7 +271,30 @@ static hb_value_t * chapter_atoms_to_array(const hb_list_t *atoms)
     return array;
 }
 
-static hb_value_t * editions_to_array(const hb_list_t *editions)
+static hb_value_t * edition_tag_titles(const hb_edition_t *edition,
+                                       const hb_list_t *tags)
+{
+    hb_value_t *array = hb_value_array_init();
+    for (int ii = 0; edition->uid != 0 && ii < hb_list_count(tags); ii++)
+    {
+        hb_edition_tag_t *tag = hb_list_item(tags, ii);
+        if (tag->chapter_uid_count == 0 && tag->edition_uid_count == 1 &&
+            tag->edition_uid[0] == edition->uid)
+        {
+            hb_value_t *names = edition_names_to_array(tag->list_title);
+            for (int jj = 0; jj < hb_value_array_len(names); jj++)
+            {
+                hb_value_array_append(array,
+                    hb_value_dup(hb_value_array_get(names, jj)));
+            }
+            hb_value_free(&names);
+        }
+    }
+    return array;
+}
+
+static hb_value_t * editions_to_array(const hb_list_t *editions,
+                                      const hb_list_t *tags)
 {
     hb_value_t *array = hb_value_array_init();
     for (int ii = 0; ii < hb_list_count(editions); ii++)
@@ -282,6 +306,10 @@ static hb_value_t * editions_to_array(const hb_list_t *editions)
         hb_dict_set(dict, "Default", hb_value_bool(edition->is_default));
         hb_dict_set(dict, "Hidden", hb_value_bool(edition->hidden));
         hb_dict_set(dict, "Names", edition_names_to_array(edition->list_name));
+        // TITLE tags that target only this edition, and the label to show
+        // (first EditionDisplay name, else first such TITLE, else "")
+        hb_dict_set(dict, "TagTitles", edition_tag_titles(edition, tags));
+        hb_dict_set(dict, "Title", hb_value_string(hb_edition_title(edition, tags)));
         hb_dict_set(dict, "Chapters", chapter_atoms_to_array(edition->list_atom));
         hb_value_array_append(array, dict);
     }
@@ -522,7 +550,8 @@ static hb_dict_t* hb_title_to_dict_internal( hb_title_t *title )
     // Matroska editions (times in nanoseconds, as stored in the source)
     if (hb_list_count(title->list_edition) > 0)
     {
-        hb_dict_set(dict, "EditionList", editions_to_array(title->list_edition));
+        hb_dict_set(dict, "EditionList", editions_to_array(title->list_edition,
+                                                        title->list_edition_tag));
     }
 
     // process audio list

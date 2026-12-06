@@ -1269,8 +1269,27 @@ struct hb_edition_s
     hb_list_t * list_atom;      // top level hb_chapter_atom_t
 };
 
+/*
+ * A Matroska Tag that targets editions and/or chapters only (TagEditionUID,
+ * TagChapterUID; no track or attachment). Edition names are often stored
+ * this way (TITLE) instead of as EditionDisplay. The element is kept as
+ * stored so every SimpleTag (languages, nesting, binary values) survives.
+ */
+struct hb_edition_tag_s
+{
+    uint8_t   * data;               // the complete Tag element as stored
+    size_t      size;
+    uint64_t    type_value;         // TargetTypeValue, 50 if absent
+    int         edition_uid_count;
+    uint64_t  * edition_uid;
+    int         chapter_uid_count;
+    uint64_t  * chapter_uid;
+    hb_list_t * list_title;         // hb_edition_name_t, top level TITLE
+};
+
 void hb_edition_list_close(hb_list_t **list);
 int  hb_edition_list_has_ordered(const hb_list_t *list);
+void hb_edition_tag_list_close(hb_list_t **list);
 
 /*
  * A subtitle track.
@@ -1498,6 +1517,7 @@ struct hb_title_s
     hb_list_t     * list_subtitle;
     hb_list_t     * list_attachment;
     hb_list_t     * list_edition;   // hb_edition_t, Matroska sources only
+    hb_list_t     * list_edition_tag; // hb_edition_tag_t, Matroska only
 
     uint32_t        flags;
                 // set if video stream doesn't have IDR frames

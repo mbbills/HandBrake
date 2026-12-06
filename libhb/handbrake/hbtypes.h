@@ -31,6 +31,7 @@ typedef struct hb_chapter_s hb_chapter_t;
 typedef struct hb_edition_s hb_edition_t;
 typedef struct hb_chapter_atom_s hb_chapter_atom_t;
 typedef struct hb_edition_name_s hb_edition_name_t;
+typedef struct hb_edition_tag_s hb_edition_tag_t;
 typedef struct hb_audio_s hb_audio_t;
 typedef struct hb_audio_config_s hb_audio_config_t;
 typedef struct hb_subtitle_s hb_subtitle_t;

@@ -6497,13 +6497,14 @@ static hb_title_t *ffmpeg_title_scan( hb_stream_t *stream, hb_title_t *title )
      */
     if (ic->iformat->name != NULL && strstr(ic->iformat->name, "matroska") != NULL)
     {
-        if (hb_mkv_read_editions(title->path, title->list_edition) < 0)
+        if (hb_mkv_read_editions(title->path, title->list_edition,
+                                 title->list_edition_tag) < 0)
         {
             hb_log("scan: could not read Matroska editions, ignoring them");
         }
         else
         {
-            hb_edition_list_log(title->list_edition);
+            hb_edition_list_log(title->list_edition, title->list_edition_tag);
         }
     }
 
