@@ -1127,6 +1127,13 @@ static int avformatInit( hb_mux_object_t * m )
         {
             track->st->disposition |= AV_DISPOSITION_DEFAULT;
         }
+        // Keep the source's forced flag on passed-through tracks when
+        // editions are preserved (HandBrake has no job setting for it).
+        if (job->preserve_editions && subtitle->config.dest == PASSTHRUSUB &&
+            (subtitle->attributes & HB_SUBTITLE_ATTR_FORCED))
+        {
+            track->st->disposition |= AV_DISPOSITION_FORCED;
+        }
 
         lang = lookup_lang_code(job->mux, subtitle->iso639_2 );
         if (lang != NULL)

@@ -5690,6 +5690,17 @@ static int add_sub(hb_value_array_t *list, hb_title_t *title, int track, int out
     int def  = subdefault == out_track;
     int force = test_sub_list(subforce, out_track);
 
+    // When editions are preserved, keep the source's default subtitle
+    // (the first selected one) unless --subtitle-default was given.
+    static int source_default_taken = 0;
+    if (preserve_editions && subdefault == 0 && !burn &&
+        !source_default_taken &&
+        (subtitle->attributes & HB_SUBTITLE_ATTR_DEFAULT))
+    {
+        def = 1;
+        source_default_taken = 1;
+    }
+
     if (!burn &&
         !hb_subtitle_can_pass(subtitle->source, mux))
     {
