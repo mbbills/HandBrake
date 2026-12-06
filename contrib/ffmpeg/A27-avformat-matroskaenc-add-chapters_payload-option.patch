@@ -1,0 +1,62 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 6 Dec 2026 02:00:00 +0000
+Subject: [PATCH] avformat/matroskaenc: add chapters_payload option
+
+AVChapter can only describe one plain edition. Let the caller supply the
+EditionEntry elements of the Chapters element directly, so several and
+ordered editions (with nested chapters, flags and languages) can be
+written. When set (non-WebM), the payload replaces the chapters generated
+from AVFormatContext.chapters. It may be set any time before the trailer
+is written; chapters not written with the header are written at the
+trailer and indexed in the SeekHead as before.
+
+---
+ libavformat/matroskaenc.c | 17 ++++++++++++++++-
+ 1 file changed, 16 insertions(+), 1 deletions(-)
+
+diff --git a/libavformat/matroskaenc.c b/libavformat/matroskaenc.c
+--- a/libavformat/matroskaenc.c
++++ b/libavformat/matroskaenc.c
+@@ -248,6 +248,8 @@
+     int                 have_video;
+ 
+     int                 wrote_chapters;
++    uint8_t            *chapters_payload;
++    int                 chapters_payload_size;
+     int                 wrote_tags;
+ 
+     int                 reserve_cues_space;
+@@ -2415,7 +2417,21 @@
+     AVRational scale = {1, 1E9};
+     int ret, create_new_ids;
+ 
+-    if (!s->nb_chapters || mkv->wrote_chapters)
++    if (mkv->wrote_chapters)
++        return 0;
++
++    if (mkv->chapters_payload_size > 0 && !IS_WEBM(mkv)) {
++        /* Caller-supplied EditionEntry elements (e.g. several or ordered
++         * editions, which AVChapter cannot describe) replace s->chapters. */
++        ret = start_ebml_master_crc32(&dyn_cp, mkv);
++        if (ret < 0)
++            return ret;
++        avio_write(dyn_cp, mkv->chapters_payload, mkv->chapters_payload_size);
++        mkv->wrote_chapters = 1;
++        return end_ebml_master_crc32(pb, &dyn_cp, mkv, MATROSKA_ID_CHAPTERS, 0, 0, 1);
++    }
++
++    if (!s->nb_chapters)
+         return 0;
+ 
+     ret = start_ebml_master_crc32(&dyn_cp, mkv);
+@@ -3695,6 +3711,7 @@
+     { "allow_raw_vfw", "allow raw VFW mode", OFFSET(allow_raw_vfw), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, FLAGS },
+     { "flipped_raw_rgb", "store raw RGB bitmaps in VFW mode in bottom-up mode", OFFSET(flipped_raw_rgb), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, FLAGS },
+     { "write_crc32", "write a CRC32 element inside every Level 1 element", OFFSET(write_crc), AV_OPT_TYPE_BOOL, { .i64 = 1 }, 0, 1, FLAGS },
++    { "chapters_payload", "EditionEntry elements written as the Chapters element instead of the AVChapters; may be set until the trailer is written", OFFSET(chapters_payload), AV_OPT_TYPE_BINARY, { .str = NULL }, 0, 0, FLAGS },
+     { "default_mode", "control how a track's FlagDefault is inferred", OFFSET(default_mode), AV_OPT_TYPE_INT, { .i64 = DEFAULT_MODE_PASSTHROUGH }, DEFAULT_MODE_INFER, DEFAULT_MODE_PASSTHROUGH, FLAGS, .unit = "default_mode" },
+     { "infer", "for each track type, mark each track of disposition default as default; if none exists, mark the first track as default", 0, AV_OPT_TYPE_CONST, { .i64 = DEFAULT_MODE_INFER }, 0, 0, FLAGS, .unit = "default_mode" },
+     { "infer_no_subs", "for each track type, mark each track of disposition default as default; for audio and video: if none exists, mark the first track as default", 0, AV_OPT_TYPE_CONST, { .i64 = DEFAULT_MODE_INFER_NO_SUBS }, 0, 0, FLAGS, .unit = "default_mode" },
+-- 
+2.43.0
