@@ -1,0 +1,27 @@
+/* mkvchapters.h
+
+   Copyright (c) 2003-2026 HandBrake Team
+   This file is part of the HandBrake source code
+   Homepage: <http://handbrake.fr/>.
+   It may be used under the terms of the GNU General Public License v2.
+   For full terms see the file COPYING file or visit http://www.gnu.org/licenses/gpl-2.0.html
+ */
+
+#ifndef HANDBRAKE_MKVCHAPTERS_H
+#define HANDBRAKE_MKVCHAPTERS_H
+
+#include "handbrake/common.h"
+
+/* Parses the payload of a Matroska Chapters element and appends
+ * hb_edition_t items to list. Returns 0 on success, -1 if the element is
+ * malformed (items parsed so far are still appended). */
+int  hb_mkv_parse_chapters(const uint8_t *data, size_t size, hb_list_t *list);
+
+/* Reads the editions of a Matroska/WebM file and appends them to list.
+ * Returns 0 if the file was read (nothing is appended if it has no
+ * Chapters element), -1 on error, in which case nothing is appended. */
+int  hb_mkv_read_editions(const char *path, hb_list_t *list);
+
+void hb_edition_list_log(const hb_list_t *list);
+
+#endif // HANDBRAKE_MKVCHAPTERS_H

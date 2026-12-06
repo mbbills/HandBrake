@@ -1230,6 +1230,47 @@ struct hb_chapter_s
 };
 
 /*
+ * Matroska editions (EditionEntry) as read from the source file.
+ * Chapter libraries such as libavformat flatten editions into one chapter
+ * list; this keeps the edition graph so that ordered editions can be
+ * recognised (and later preserved). Times are Matroska times in
+ * nanoseconds, unscaled, exactly as stored in the source.
+ */
+struct hb_edition_name_s
+{
+    char *language;     // ChapLanguageBCP47 / EditionLanguageIETF, or
+                        // ChapLanguage (ISO 639-2), or NULL if unset
+    char *name;
+};
+
+struct hb_chapter_atom_s
+{
+    uint64_t    uid;
+    int64_t     start;          // ns
+    int64_t     end;            // ns, -1 if ChapterTimeEnd is absent
+    int         hidden;
+    int         enabled;
+    int         flags;
+#define HB_CHAPTER_ATOM_EXTERNAL_SEGMENT (1 << 0) // ChapterSegmentUUID/EditionUID
+#define HB_CHAPTER_ATOM_COMMANDS         (1 << 1) // ChapProcess present
+    hb_list_t * list_name;      // hb_edition_name_t
+    hb_list_t * list_atom;      // nested hb_chapter_atom_t
+};
+
+struct hb_edition_s
+{
+    uint64_t    uid;
+    int         hidden;
+    int         is_default;
+    int         ordered;
+    hb_list_t * list_name;      // hb_edition_name_t (EditionDisplay)
+    hb_list_t * list_atom;      // top level hb_chapter_atom_t
+};
+
+void hb_edition_list_close(hb_list_t **list);
+int  hb_edition_list_has_ordered(const hb_list_t *list);
+
+/*
  * A subtitle track.
  *
  * Required fields when a demuxer creates a subtitle track are:
@@ -1454,6 +1495,7 @@ struct hb_title_s
     hb_list_t     * list_audio;
     hb_list_t     * list_subtitle;
     hb_list_t     * list_attachment;
+    hb_list_t     * list_edition;   // hb_edition_t, Matroska sources only
 
     uint32_t        flags;
                 // set if video stream doesn't have IDR frames

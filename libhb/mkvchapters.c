@@ -1,0 +1,693 @@
+/* mkvchapters.c
+
+   Copyright (c) 2003-2026 HandBrake Team
+   This file is part of the HandBrake source code
+   Homepage: <http://handbrake.fr/>.
+   It may be used under the terms of the GNU General Public License v2.
+   For full terms see the file COPYING file or visit http://www.gnu.org/licenses/gpl-2.0.html
+ */
+
+/*
+ * Reader for the Matroska Chapters element (EditionEntry / ChapterAtom).
+ *
+ * libavformat exposes Matroska chapters as one flat AVChapter list: edition
+ * UIDs and flags, nested atoms and chapter languages are dropped, and atoms
+ * of later editions are discarded. That is enough for ordinary chapter
+ * markers but loses ordered editions (several presentations of one stored
+ * timeline). This file reads the edition graph directly from the source
+ * file so libhb can recognise ordered editions and, when asked to preserve
+ * them, refuse anything it cannot reproduce faithfully.
+ *
+ * Only the Chapters element is read (located through the SeekHead, or by
+ * walking the top level elements of the Segment). Media data is never read.
+ */
+
+#include "handbrake/handbrake.h"
+#include "handbrake/mkvchapters.h"
+
+#define MKV_ID_EBML                 0x1A45DFA3
+#define MKV_ID_SEGMENT              0x18538067
+#define MKV_ID_SEEKHEAD             0x114D9B74
+#define MKV_ID_SEEK                 0x4DBB
+#define MKV_ID_SEEKID               0x53AB
+#define MKV_ID_SEEKPOSITION         0x53AC
+#define MKV_ID_CLUSTER              0x1F43B675
+#define MKV_ID_CHAPTERS             0x1043A770
+#define MKV_ID_EDITIONENTRY         0x45B9
+#define MKV_ID_EDITIONUID           0x45BC
+#define MKV_ID_EDITIONFLAGHIDDEN    0x45BD
+#define MKV_ID_EDITIONFLAGDEFAULT   0x45DB
+#define MKV_ID_EDITIONFLAGORDERED   0x45DD
+#define MKV_ID_EDITIONDISPLAY       0x4520
+#define MKV_ID_EDITIONSTRING        0x4521
+#define MKV_ID_EDITIONLANGUAGEIETF  0x45E4
+#define MKV_ID_CHAPTERATOM          0xB6
+#define MKV_ID_CHAPTERUID           0x73C4
+#define MKV_ID_CHAPTERTIMESTART     0x91
+#define MKV_ID_CHAPTERTIMEEND       0x92
+#define MKV_ID_CHAPTERFLAGHIDDEN    0x98
+#define MKV_ID_CHAPTERFLAGENABLED   0x4598
+#define MKV_ID_CHAPTERSEGMENTUUID   0x6E67
+#define MKV_ID_CHAPTERSEGMENTEDUID  0x6EBC
+#define MKV_ID_CHAPPROCESS          0x6944
+#define MKV_ID_CHAPTERDISPLAY       0x80
+#define MKV_ID_CHAPSTRING           0x85
+#define MKV_ID_CHAPLANGUAGE         0x437C
+#define MKV_ID_CHAPLANGUAGEBCP47    0x437D
+
+#define MKV_SIZE_UNKNOWN            UINT64_MAX
+#define MKV_MAX_CHAPTERS_SIZE       (16 * 1024 * 1024)
+#define MKV_MAX_ATOM_DEPTH          16
+#define MKV_MAX_TOP_LEVEL_ELEMENTS  100000
+
+/* ---------------------------------------------------------------------- */
+/* In-memory EBML cursor                                                   */
+/* ---------------------------------------------------------------------- */
+
+typedef struct
+{
+    const uint8_t *data;
+    size_t         pos;
+    size_t         end;
+    int            error;
+} ebml_cursor_t;
+
+static int ebml_vint(ebml_cursor_t *c, uint64_t *value, int keep_marker)
+{
+    if (c->pos >= c->end)
+    {
+        return -1;
+    }
+    uint8_t first = c->data[c->pos];
+    int length = 1;
+    uint8_t mask = 0x80;
+    while (length <= 8 && !(first & mask))
+    {
+        mask >>= 1;
+        length++;
+    }
+    if (length > 8 || c->pos + length > c->end)
+    {
+        return -1;
+    }
+    uint64_t v = keep_marker ? first : (uint64_t)(first & (mask - 1));
+    int all_ones = (first & (mask - 1)) == (uint8_t)(mask - 1);
+    for (int ii = 1; ii < length; ii++)
+    {
+        uint8_t b = c->data[c->pos + ii];
+        v = (v << 8) | b;
+        all_ones = all_ones && b == 0xFF;
+    }
+    c->pos += length;
+    *value = (!keep_marker && all_ones) ? MKV_SIZE_UNKNOWN : v;
+    return 0;
+}
+
+/* Reads the next child header inside [c->pos, c->end); on return *child
+ * covers only the child's payload and c->pos points past the child. */
+static int ebml_next(ebml_cursor_t *c, uint32_t *id, ebml_cursor_t *child)
+{
+    uint64_t eid, size;
+    if (c->pos >= c->end)
+    {
+        return 0;
+    }
+    if (ebml_vint(c, &eid, 1) < 0 || ebml_vint(c, &size, 0) < 0 ||
+        eid > UINT32_MAX)
+    {
+        c->error = 1;
+        return 0;
+    }
+    if (size == MKV_SIZE_UNKNOWN || size > c->end - c->pos)
+    {
+        // Unknown or overlong sizes are not valid inside Chapters
+        c->error = 1;
+        return 0;
+    }
+    *id = (uint32_t)eid;
+    child->data  = c->data;
+    child->pos   = c->pos;
+    child->end   = c->pos + size;
+    child->error = 0;
+    c->pos += size;
+    return 1;
+}
+
+static uint64_t ebml_uint(const ebml_cursor_t *c)
+{
+    uint64_t v = 0;
+    size_t len = c->end - c->pos;
+    if (len > 8)
+    {
+        len = 8;
+    }
+    for (size_t ii = 0; ii < len; ii++)
+    {
+        v = (v << 8) | c->data[c->pos + ii];
+    }
+    return v;
+}
+
+static char * ebml_string(const ebml_cursor_t *c)
+{
+    size_t len = c->end - c->pos;
+    // Strings may be zero padded
+    while (len > 0 && c->data[c->pos + len - 1] == 0)
+    {
+        len--;
+    }
+    char *s = malloc(len + 1);
+    if (s != NULL)
+    {
+        memcpy(s, c->data + c->pos, len);
+        s[len] = 0;
+    }
+    return s;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Object lifetime                                                          */
+/* ---------------------------------------------------------------------- */
+
+static void name_list_close(hb_list_t **_list)
+{
+    hb_list_t *list = *_list;
+    hb_edition_name_t *name;
+    if (list == NULL)
+    {
+        return;
+    }
+    while ((name = hb_list_item(list, 0)) != NULL)
+    {
+        hb_list_rem(list, name);
+        free(name->language);
+        free(name->name);
+        free(name);
+    }
+    hb_list_close(_list);
+}
+
+static void atom_list_close(hb_list_t **_list)
+{
+    hb_list_t *list = *_list;
+    hb_chapter_atom_t *atom;
+    if (list == NULL)
+    {
+        return;
+    }
+    while ((atom = hb_list_item(list, 0)) != NULL)
+    {
+        hb_list_rem(list, atom);
+        name_list_close(&atom->list_name);
+        atom_list_close(&atom->list_atom);
+        free(atom);
+    }
+    hb_list_close(_list);
+}
+
+void hb_edition_list_close(hb_list_t **_list)
+{
+    hb_list_t *list = *_list;
+    hb_edition_t *edition;
+    if (list == NULL)
+    {
+        return;
+    }
+    while ((edition = hb_list_item(list, 0)) != NULL)
+    {
+        hb_list_rem(list, edition);
+        name_list_close(&edition->list_name);
+        atom_list_close(&edition->list_atom);
+        free(edition);
+    }
+    hb_list_close(_list);
+}
+
+int hb_edition_list_has_ordered(const hb_list_t *list)
+{
+    for (int ii = 0; ii < hb_list_count(list); ii++)
+    {
+        hb_edition_t *edition = hb_list_item(list, ii);
+        if (edition->ordered)
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Chapters element parsing                                                 */
+/* ---------------------------------------------------------------------- */
+
+static void add_name(hb_list_t *list, char *language, char *name)
+{
+    hb_edition_name_t *n = calloc(1, sizeof(*n));
+    if (n == NULL)
+    {
+        free(language);
+        free(name);
+        return;
+    }
+    n->language = language;
+    n->name     = name;
+    hb_list_add(list, n);
+}
+
+/* ChapterDisplay or EditionDisplay. Only the first language of a display is
+ * kept: BCP 47 if present (it overrides ChapLanguage per the specification),
+ * otherwise ISO 639-2. */
+static void parse_display(ebml_cursor_t *c, hb_list_t *list, int edition)
+{
+    ebml_cursor_t child;
+    uint32_t id;
+    char *string = NULL, *lang = NULL, *bcp47 = NULL;
+    uint32_t string_id = edition ? MKV_ID_EDITIONSTRING : MKV_ID_CHAPSTRING;
+
+    while (ebml_next(c, &id, &child))
+    {
+        if (id == string_id && string == NULL)
+        {
+            string = ebml_string(&child);
+        }
+        else if (!edition && id == MKV_ID_CHAPLANGUAGE && lang == NULL)
+        {
+            lang = ebml_string(&child);
+        }
+        else if (id == (edition ? MKV_ID_EDITIONLANGUAGEIETF :
+                                  MKV_ID_CHAPLANGUAGEBCP47) && bcp47 == NULL)
+        {
+            bcp47 = ebml_string(&child);
+        }
+    }
+    if (bcp47 != NULL)
+    {
+        free(lang);
+        lang = bcp47;
+    }
+    add_name(list, lang, string != NULL ? string : strdup(""));
+}
+
+static hb_chapter_atom_t * parse_atom(ebml_cursor_t *c, int depth, int *error)
+{
+    ebml_cursor_t child;
+    uint32_t id;
+    hb_chapter_atom_t *atom = calloc(1, sizeof(*atom));
+
+    if (atom == NULL)
+    {
+        *error = 1;
+        return NULL;
+    }
+    atom->start     = -1;
+    atom->end       = -1;
+    atom->enabled   = 1;
+    atom->list_name = hb_list_init();
+    atom->list_atom = hb_list_init();
+
+    while (ebml_next(c, &id, &child))
+    {
+        switch (id)
+        {
+            case MKV_ID_CHAPTERUID:
+                atom->uid = ebml_uint(&child);
+                break;
+            case MKV_ID_CHAPTERTIMESTART:
+                atom->start = (int64_t)(ebml_uint(&child) & INT64_MAX);
+                break;
+            case MKV_ID_CHAPTERTIMEEND:
+                atom->end = (int64_t)(ebml_uint(&child) & INT64_MAX);
+                break;
+            case MKV_ID_CHAPTERFLAGHIDDEN:
+                atom->hidden = !!ebml_uint(&child);
+                break;
+            case MKV_ID_CHAPTERFLAGENABLED:
+                atom->enabled = !!ebml_uint(&child);
+                break;
+            case MKV_ID_CHAPTERSEGMENTUUID:
+            case MKV_ID_CHAPTERSEGMENTEDUID:
+                atom->flags |= HB_CHAPTER_ATOM_EXTERNAL_SEGMENT;
+                break;
+            case MKV_ID_CHAPPROCESS:
+                atom->flags |= HB_CHAPTER_ATOM_COMMANDS;
+                break;
+            case MKV_ID_CHAPTERDISPLAY:
+                parse_display(&child, atom->list_name, 0);
+                break;
+            case MKV_ID_CHAPTERATOM:
+                if (depth >= MKV_MAX_ATOM_DEPTH)
+                {
+                    *error = 1;
+                    break;
+                }
+                {
+                    hb_chapter_atom_t *sub = parse_atom(&child, depth + 1, error);
+                    if (sub != NULL)
+                    {
+                        hb_list_add(atom->list_atom, sub);
+                    }
+                }
+                break;
+            default:
+                break;
+        }
+    }
+    if (c->error)
+    {
+        *error = 1;
+    }
+    if (atom->start < 0)
+    {
+        // ChapterTimeStart is mandatory
+        *error = 1;
+    }
+    return atom;
+}
+
+static hb_edition_t * parse_edition(ebml_cursor_t *c, int *error)
+{
+    ebml_cursor_t child;
+    uint32_t id;
+    hb_edition_t *edition = calloc(1, sizeof(*edition));
+
+    if (edition == NULL)
+    {
+        *error = 1;
+        return NULL;
+    }
+    edition->list_name = hb_list_init();
+    edition->list_atom = hb_list_init();
+
+    while (ebml_next(c, &id, &child))
+    {
+        switch (id)
+        {
+            case MKV_ID_EDITIONUID:
+                edition->uid = ebml_uint(&child);
+                break;
+            case MKV_ID_EDITIONFLAGHIDDEN:
+                edition->hidden = !!ebml_uint(&child);
+                break;
+            case MKV_ID_EDITIONFLAGDEFAULT:
+                edition->is_default = !!ebml_uint(&child);
+                break;
+            case MKV_ID_EDITIONFLAGORDERED:
+                edition->ordered = !!ebml_uint(&child);
+                break;
+            case MKV_ID_EDITIONDISPLAY:
+                parse_display(&child, edition->list_name, 1);
+                break;
+            case MKV_ID_CHAPTERATOM:
+            {
+                hb_chapter_atom_t *atom = parse_atom(&child, 0, error);
+                if (atom != NULL)
+                {
+                    hb_list_add(edition->list_atom, atom);
+                }
+            } break;
+            default:
+                break;
+        }
+    }
+    if (c->error)
+    {
+        *error = 1;
+    }
+    return edition;
+}
+
+int hb_mkv_parse_chapters(const uint8_t *data, size_t size, hb_list_t *list)
+{
+    ebml_cursor_t c = { data, 0, size, 0 }, child;
+    uint32_t id;
+    int error = 0;
+
+    while (ebml_next(&c, &id, &child))
+    {
+        if (id == MKV_ID_EDITIONENTRY)
+        {
+            hb_edition_t *edition = parse_edition(&child, &error);
+            if (edition != NULL)
+            {
+                hb_list_add(list, edition);
+            }
+        }
+    }
+    return (error || c.error) ? -1 : 0;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Locating the Chapters element in a file                                  */
+/* ---------------------------------------------------------------------- */
+
+static int file_vint(FILE *f, uint64_t *value, int keep_marker)
+{
+    uint8_t buf[8];
+    if (fread(buf, 1, 1, f) != 1)
+    {
+        return -1;
+    }
+    int length = 1;
+    uint8_t mask = 0x80;
+    while (length <= 8 && !(buf[0] & mask))
+    {
+        mask >>= 1;
+        length++;
+    }
+    if (length > 8 ||
+        (length > 1 && fread(buf + 1, 1, length - 1, f) != (size_t)length - 1))
+    {
+        return -1;
+    }
+    ebml_cursor_t c = { buf, 0, (size_t)length, 0 };
+    return ebml_vint(&c, value, keep_marker);
+}
+
+static int file_header(FILE *f, uint32_t *id, uint64_t *size)
+{
+    uint64_t eid;
+    if (file_vint(f, &eid, 1) < 0 || file_vint(f, size, 0) < 0 ||
+        eid > UINT32_MAX)
+    {
+        return -1;
+    }
+    *id = (uint32_t)eid;
+    return 0;
+}
+
+static int read_chapters_at(FILE *f, off_t pos, hb_list_t *list)
+{
+    uint32_t id;
+    uint64_t size;
+
+    if (fseeko(f, pos, SEEK_SET) != 0 || file_header(f, &id, &size) < 0 ||
+        id != MKV_ID_CHAPTERS || size == MKV_SIZE_UNKNOWN ||
+        size > MKV_MAX_CHAPTERS_SIZE)
+    {
+        return -1;
+    }
+    uint8_t *data = malloc(size ? size : 1);
+    if (data == NULL)
+    {
+        return -1;
+    }
+    int ret = -1;
+    if (fread(data, 1, size, f) == size)
+    {
+        ret = hb_mkv_parse_chapters(data, size, list);
+    }
+    free(data);
+    return ret;
+}
+
+/* Returns the absolute position of the Chapters element listed in the
+ * SeekHead at pos, 0 if it is not listed, -1 on error. A SeekHead may point
+ * to a second SeekHead; that is followed once. */
+static off_t seekhead_chapters(FILE *f, off_t segment_data, off_t pos,
+                               uint64_t size, int follow)
+{
+    if (size > 1024 * 1024)
+    {
+        return -1;
+    }
+    uint8_t *data = malloc(size ? size : 1);
+    if (data == NULL || fseeko(f, pos, SEEK_SET) != 0 ||
+        fread(data, 1, size, f) != size)
+    {
+        free(data);
+        return -1;
+    }
+    ebml_cursor_t c = { data, 0, size, 0 }, seek, item;
+    uint32_t id, iid;
+    off_t found = 0, next_seekhead = 0;
+    while (ebml_next(&c, &id, &seek))
+    {
+        if (id != MKV_ID_SEEK)
+        {
+            continue;
+        }
+        uint64_t target = 0, position = UINT64_MAX;
+        while (ebml_next(&seek, &iid, &item))
+        {
+            if (iid == MKV_ID_SEEKID)
+            {
+                target = ebml_uint(&item);
+            }
+            else if (iid == MKV_ID_SEEKPOSITION)
+            {
+                position = ebml_uint(&item);
+            }
+        }
+        if (position > INT64_MAX - segment_data)
+        {
+            continue;
+        }
+        if (target == MKV_ID_CHAPTERS && found == 0)
+        {
+            found = segment_data + (off_t)position;
+        }
+        else if (target == MKV_ID_SEEKHEAD && next_seekhead == 0 &&
+                 segment_data + (off_t)position != pos)
+        {
+            next_seekhead = segment_data + (off_t)position;
+        }
+    }
+    free(data);
+    if (found == 0 && next_seekhead != 0 && follow)
+    {
+        uint32_t nid;
+        uint64_t nsize;
+        if (fseeko(f, next_seekhead, SEEK_SET) == 0 &&
+            file_header(f, &nid, &nsize) == 0 && nid == MKV_ID_SEEKHEAD &&
+            nsize != MKV_SIZE_UNKNOWN)
+        {
+            return seekhead_chapters(f, segment_data, ftello(f), nsize, 0);
+        }
+    }
+    return found;
+}
+
+int hb_mkv_read_editions(const char *path, hb_list_t *out)
+{
+    uint32_t id;
+    uint64_t size;
+    int ret = -1;
+    hb_list_t *list;
+    FILE *f = hb_fopen(path, "rb");
+
+    if (f == NULL)
+    {
+        return -1;
+    }
+    list = hb_list_init();
+    // EBML header
+    if (file_header(f, &id, &size) < 0 || id != MKV_ID_EBML ||
+        size == MKV_SIZE_UNKNOWN || fseeko(f, (off_t)size, SEEK_CUR) != 0)
+    {
+        goto done;
+    }
+    // First Segment only; linked segments are not supported
+    if (file_header(f, &id, &size) < 0 || id != MKV_ID_SEGMENT)
+    {
+        goto done;
+    }
+    off_t segment_data = ftello(f);
+    off_t segment_end  = (size == MKV_SIZE_UNKNOWN || size > INT64_MAX - segment_data) ?
+                         -1 : segment_data + (off_t)size;
+    off_t pos = segment_data;
+    int seekhead_checked = 0;
+
+    for (int count = 0; count < MKV_MAX_TOP_LEVEL_ELEMENTS; count++)
+    {
+        if (segment_end >= 0 && pos >= segment_end)
+        {
+            ret = 0;            // no Chapters element
+            break;
+        }
+        if (fseeko(f, pos, SEEK_SET) != 0 || file_header(f, &id, &size) < 0)
+        {
+            ret = 0;            // end of file
+            break;
+        }
+        off_t data = ftello(f);
+        if (id == MKV_ID_CHAPTERS)
+        {
+            ret = read_chapters_at(f, pos, list);
+            break;
+        }
+        if (id == MKV_ID_SEEKHEAD && !seekhead_checked && size != MKV_SIZE_UNKNOWN)
+        {
+            seekhead_checked = 1;
+            off_t chapters = seekhead_chapters(f, segment_data, data, size, 1);
+            if (chapters > 0)
+            {
+                ret = read_chapters_at(f, chapters, list);
+                break;
+            }
+        }
+        if (size == MKV_SIZE_UNKNOWN)
+        {
+            // Can't skip an element of unknown size (live streams);
+            // chapters, if any, were not found before it.
+            ret = 0;
+            break;
+        }
+        if ((uint64_t)INT64_MAX - (uint64_t)data < size)
+        {
+            break;
+        }
+        pos = data + (off_t)size;
+    }
+
+done:
+    fclose(f);
+    if (ret == 0)
+    {
+        hb_edition_t *edition;
+        while ((edition = hb_list_item(list, 0)) != NULL)
+        {
+            hb_list_rem(list, edition);
+            hb_list_add(out, edition);
+        }
+    }
+    // A malformed Chapters element yields no editions at all, never a
+    // partial edition graph.
+    hb_edition_list_close(&list);
+    return ret;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Logging                                                                  */
+/* ---------------------------------------------------------------------- */
+
+static const char * first_name(hb_list_t *names)
+{
+    hb_edition_name_t *n = hb_list_item(names, 0);
+    return (n != NULL && n->name != NULL) ? n->name : "";
+}
+
+static int count_atoms(hb_list_t *atoms)
+{
+    int count = hb_list_count(atoms);
+    for (int ii = 0; ii < hb_list_count(atoms); ii++)
+    {
+        hb_chapter_atom_t *atom = hb_list_item(atoms, ii);
+        count += count_atoms(atom->list_atom);
+    }
+    return count;
+}
+
+void hb_edition_list_log(const hb_list_t *list)
+{
+    for (int ii = 0; ii < hb_list_count(list); ii++)
+    {
+        hb_edition_t *edition = hb_list_item(list, ii);
+        hb_log("scan: edition %d \"%s\": %s%s%s%d chapters (%d top level)",
+               ii + 1, first_name(edition->list_name),
+               edition->ordered ? "ordered, " : "",
+               edition->is_default ? "default, " : "",
+               edition->hidden ? "hidden, " : "",
+               count_atoms(edition->list_atom),
+               hb_list_count(edition->list_atom));
+    }
+}

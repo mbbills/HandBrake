@@ -215,6 +215,75 @@ hb_dict_t * hb_subtitle_attributes_to_dict(uint32_t attributes)
     return dict;
 }
 
+static hb_value_t * edition_names_to_array(const hb_list_t *names)
+{
+    hb_value_t *array = hb_value_array_init();
+    for (int ii = 0; ii < hb_list_count(names); ii++)
+    {
+        hb_edition_name_t *name = hb_list_item(names, ii);
+        hb_dict_t *dict = hb_dict_init();
+        hb_dict_set(dict, "Name", hb_value_string(name->name ? name->name : ""));
+        if (name->language != NULL)
+        {
+            hb_dict_set(dict, "Language", hb_value_string(name->language));
+        }
+        hb_value_array_append(array, dict);
+    }
+    return array;
+}
+
+static hb_value_t * uid_to_value(uint64_t uid)
+{
+    // UIDs are unsigned 64 bit; keep them exact for every JSON consumer
+    char buf[24];
+    snprintf(buf, sizeof(buf), "%"PRIu64, uid);
+    return hb_value_string(buf);
+}
+
+static hb_value_t * chapter_atoms_to_array(const hb_list_t *atoms)
+{
+    hb_value_t *array = hb_value_array_init();
+    for (int ii = 0; ii < hb_list_count(atoms); ii++)
+    {
+        hb_chapter_atom_t *atom = hb_list_item(atoms, ii);
+        hb_dict_t *dict = hb_dict_init();
+        hb_dict_set(dict, "UID", uid_to_value(atom->uid));
+        hb_dict_set(dict, "Start", hb_value_int(atom->start));
+        if (atom->end >= 0)
+        {
+            hb_dict_set(dict, "End", hb_value_int(atom->end));
+        }
+        hb_dict_set(dict, "Hidden", hb_value_bool(atom->hidden));
+        hb_dict_set(dict, "Enabled", hb_value_bool(atom->enabled));
+        hb_dict_set(dict, "ExternalSegment",
+                    hb_value_bool(atom->flags & HB_CHAPTER_ATOM_EXTERNAL_SEGMENT));
+        hb_dict_set(dict, "Commands",
+                    hb_value_bool(atom->flags & HB_CHAPTER_ATOM_COMMANDS));
+        hb_dict_set(dict, "Names", edition_names_to_array(atom->list_name));
+        hb_dict_set(dict, "Chapters", chapter_atoms_to_array(atom->list_atom));
+        hb_value_array_append(array, dict);
+    }
+    return array;
+}
+
+static hb_value_t * editions_to_array(const hb_list_t *editions)
+{
+    hb_value_t *array = hb_value_array_init();
+    for (int ii = 0; ii < hb_list_count(editions); ii++)
+    {
+        hb_edition_t *edition = hb_list_item(editions, ii);
+        hb_dict_t *dict = hb_dict_init();
+        hb_dict_set(dict, "UID", uid_to_value(edition->uid));
+        hb_dict_set(dict, "Ordered", hb_value_bool(edition->ordered));
+        hb_dict_set(dict, "Default", hb_value_bool(edition->is_default));
+        hb_dict_set(dict, "Hidden", hb_value_bool(edition->hidden));
+        hb_dict_set(dict, "Names", edition_names_to_array(edition->list_name));
+        hb_dict_set(dict, "Chapters", chapter_atoms_to_array(edition->list_atom));
+        hb_value_array_append(array, dict);
+    }
+    return array;
+}
+
 static hb_dict_t* hb_title_to_dict_internal( hb_title_t *title )
 {
     hb_dict_t *dict;
@@ -445,6 +514,12 @@ static hb_dict_t* hb_title_to_dict_internal( hb_title_t *title )
         hb_value_array_append(chapter_list, chapter_dict);
     }
     hb_dict_set(dict, "ChapterList", chapter_list);
+
+    // Matroska editions (times in nanoseconds, as stored in the source)
+    if (hb_list_count(title->list_edition) > 0)
+    {
+        hb_dict_set(dict, "EditionList", editions_to_array(title->list_edition));
+    }
 
     // process audio list
     hb_dict_t * audio_list = hb_value_array_init();

@@ -16,6 +16,7 @@
 #include "handbrake/hbffmpeg.h"
 #include "handbrake/lang.h"
 #include "handbrake/extradata.h"
+#include "handbrake/mkvchapters.h"
 #include "libbluray/bluray.h"
 #include "libavutil/parseutils.h"
 
@@ -6441,6 +6442,22 @@ static hb_title_t *ffmpeg_title_scan( hb_stream_t *stream, hb_title_t *title )
      * Fill the metadata.
      */
     ffmpeg_decmetadata( ic->metadata, title );
+
+    /*
+     * libavformat flattens Matroska editions into one chapter list, so read
+     * the edition graph from the file itself.
+     */
+    if (ic->iformat->name != NULL && strstr(ic->iformat->name, "matroska") != NULL)
+    {
+        if (hb_mkv_read_editions(title->path, title->list_edition) < 0)
+        {
+            hb_log("scan: could not read Matroska editions, ignoring them");
+        }
+        else
+        {
+            hb_edition_list_log(title->list_edition);
+        }
+    }
 
     if( hb_list_count( title->list_chapter ) == 0 )
     {
